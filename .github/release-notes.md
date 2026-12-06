@@ -1,11 +1,12 @@
-Fix source lookup for Boruto and other titles with punctuation, and return AniLight video sooner.
+Reduce time spent finding a source and improve recovery from stuttering playback.
 
-- Retry 123Anime searches with normalized and shorter titles when the full title returns no usable match. Keep the requested episode and Sub/Dub selection.
-- Return AniLight video without resolving every subtitle link first. Keep subtitle links available for playback to load when needed.
-- Add regression coverage for Boruto episode 92 in Sub and Dub, search fallback, subtitle requests, and session reuse.
-- Check live provider resolution and returned HLS/MP4 media responses in GitHub Actions.
-- Retain the playback recovery, downloads, TV controls, and AniList/MAL account fixes from v0.9.20.
+- Start a built-in fallback after a 1.2-second grace period while the source server continues. Limit each automatic lookup to two concurrent providers and cancel losing requests.
+- Probe direct and relay media paths and use the first working response. Remember the working route briefly, and try the alternate path before giving up on a provider.
+- Remember provider playback success, resolution latency, and repeated failures separately for Sub and Dub. Keep manual source selection available.
+- Start automatic AniLight MP4 playback at 720p. Lower automatic quality after repeated buffering, with bounded memory use and faster stalled-stream recovery.
+- Add a shared playback disk cache with Off, 128 MB, 256 MB, and 512 MB limits and a clear action. Cache changes wait until playback closes.
+- Preserve existing downloads, account sign-in, subtitles, and TV controls.
 
-The GitHub Actions release gate runs regression tests, builds the APK, and checks its signature, ARMv7 support, Android TV metadata, and account callbacks before publication.
+The branch verification passed all 98 tests, including valid Boruto episode 92 Sub/Dub media responses from AniZone, AniLight, and 123Anime. The release pipeline reruns tests, builds the APK, and verifies signature, ARMv7, TV metadata, and account callbacks before publication.
 
-Live checks validate provider responses from the Actions runner. Playback, downloads, and remote controls still need confirmation on physical devices. Provider availability can change; built-in sources remain available when the source server fails.
+Automated checks do not establish playback smoothness on a physical device. Download pause/resume, pairing, subtitle customization, PiP, and release-profile work are still in progress and are not included in this release.
