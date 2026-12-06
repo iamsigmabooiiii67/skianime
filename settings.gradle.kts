@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "skianime"
 include(":app")
+include(":baselineprofile")

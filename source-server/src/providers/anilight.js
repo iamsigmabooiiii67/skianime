@@ -49,20 +49,36 @@ export function createAniLightAdapter(options = {}) {
       const wanted = qualityNumber(input.quality);
       const sources = (payload?.sources || []).flatMap((source) => (Array.isArray(source.url) ? source.url : [source.url]).filter((url) => typeof url === "string").map((url) => ({ ...source, url })))
         .sort((a, b) => wanted ? Math.abs(qualityNumber(a.quality) - wanted) - Math.abs(qualityNumber(b.quality) - wanted) : qualityNumber(b.quality) - qualityNumber(a.quality));
+      const trackAbort = new AbortController();
+      const abortTracks = () => trackAbort.abort();
+      context.signal?.addEventListener("abort", abortTracks, { once: true });
+      if (context.signal?.aborted) abortTracks();
       const tracks = [];
-      for (const track of (payload?.tracks || []).slice(0, 20)) {
-        try { tracks.push({ ...track, url: await resolveToken(track.url, context) }); } catch (error) { if (context.signal?.aborted) throw error; }
+      const pendingTracks = (payload?.tracks || []).slice(0, 20);
+      let index = 0;
+      const trackWork = Promise.all(Array.from({ length: Math.min(4, pendingTracks.length) }, async () => {
+        while (index < pendingTracks.length && !trackAbort.signal.aborted) {
+          const track = pendingTracks[index++];
+          try { tracks.push({ ...track, url: await resolveToken(track.url, { ...context, signal: trackAbort.signal }) }); }
+          catch { if (trackAbort.signal.aborted) return; }
+        }
+      }));
+      let trackTimer;
+      try {
+        for (const source of sources.slice(0, 4)) {
+          try {
+            const url = await resolveToken(source.url, context);
+            const resolved = await finishStream(provider, [{ url }], `${site}/`, [], input, context, options);
+            await Promise.race([trackWork, new Promise((resolve) => { trackTimer = setTimeout(resolve, 750); })]);
+            return { ...resolved, stream: { ...resolved.stream, subtitles: trackItems(tracks, site) } };
+          } catch (error) { if (context.signal?.aborted) throw error; }
+        }
+        throw noStream();
+      } finally {
+        clearTimeout(trackTimer);
+        trackAbort.abort();
+        context.signal?.removeEventListener("abort", abortTracks);
       }
-      for (const source of sources.slice(0, 4)) {
-        try {
-          const url = await resolveToken(source.url, context);
-          // The reviewed API selects audio with language=sub|dub. Its current
-          // MP4 responses may have audio:null and und-tagged audio tracks;
-          // preserve the explicit request, never request the opposite variant.
-          return await finishStream(provider, [{ url }], `${site}/`, trackItems(tracks, site), input, context, options);
-        } catch (error) { if (context.signal?.aborted) throw error; }
-      }
-      throw noStream();
     },
   };
   return provider;
