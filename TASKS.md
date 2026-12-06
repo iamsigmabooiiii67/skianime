@@ -7,12 +7,18 @@
 - [x] Return AniLight video without resolving every subtitle link first.
 - [x] Add regression tests for search fallback, Sub/Dub selection, subtitle loading, and session reuse.
 - [x] Verify all three providers resolve Boruto episode 92 in Sub and Dub in GitHub Actions.
-- [ ] Check returned live media responses and run the final regression suite in GitHub Actions.
-- [ ] Build, verify, and publish the v0.9.21 APK through GitHub Actions.
-- [ ] Compare the published APK with the CI artifact and the previous signing certificate.
+- [x] Check returned live media responses and run the final regression suite in GitHub Actions.
+- [x] Build, verify, and publish the v0.9.21 APK through GitHub Actions.
+- [x] Compare the published APK with the CI artifact and the previous signing certificate.
 - [ ] Confirm playback and downloads on the user's device and Android TV hardware.
 
 The branch verification run passed all 88 tests. AniLight resolved Boruto episode 92 in roughly one second after removing the upfront subtitle requests. AniZone resolved successfully without a matching change; its earlier failure was not reproducible in the follow-up run.
+
+Published [v0.9.21](https://github.com/iamsigmabooiiii67/skianime/releases/tag/v0.9.21) from commit `6dbe51f9d0cd0f96c4a620fe5352c902da80abe4` through [Actions run 47660186367](https://github.com/iamsigmabooiiii67/skianime/actions/runs/47660186367). All 88 tests passed with no failures, errors, or skipped tests. AniZone, AniLight, and 123Anime each returned valid HLS/MP4 responses for Boruto episode 92 in Sub and Dub. Separate direct checks fetched video and Japanese/English audio segments and encryption keys, and an AniLight English WebVTT subtitle.
+
+The published APK matches the final CI artifact byte for byte. Signature verification, ARMv7 support, Android TV metadata, and account callback checks passed. Its signing certificate matches v0.9.20.
+
+APK SHA-256: `dbcb4f11d63b2a2b8787748eb62690fed83b0f94063716791db0af4904aecf77`.
 
 ## v0.9.20
 
