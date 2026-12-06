@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
+import org.json.JSONArray
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,7 +20,16 @@ import java.util.concurrent.TimeUnit
 class ProviderLiveProbeTest {
     @Test
     fun resolvesBorutoEpisode92InBothAudioModes() = runBlocking {
-        val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val response = chain.proceed(chain.request())
+            if (response.request.url.host == "anizone.to" && response.request.url.queryParameter("search") != null) {
+                val body = response.peekBody(MAX_SOURCE_TEXT_BYTES).string()
+                val calls = jsonCalls(body)
+                val parsed = calls.map { runCatching { JSONArray(it).length().toString() }.getOrElse { error -> error.message.orEmpty() } }
+                println("AniZone search HTTP ${response.code}, ${body.length} chars, JSON arrays=$parsed, title=${Regex("<title>(.*?)</title>").find(body)?.groupValues?.get(1)}")
+            }
+            response
+        }.connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build()
         val zone = AniZoneProvider(client)
         val light = AniLightProvider(client)

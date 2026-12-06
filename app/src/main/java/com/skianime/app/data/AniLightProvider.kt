@@ -13,7 +13,11 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import kotlin.math.abs
 
-class AniLightProvider(private val client: OkHttpClient) {
+class AniLightProvider(
+    private val client: OkHttpClient,
+    private val site: String = SITE,
+    private val api: String = API
+) {
 
     @Volatile
     private var session: String? = null
@@ -68,9 +72,8 @@ class AniLightProvider(private val client: OkHttpClient) {
             }
             val subtitles = payload.tracks.mapNotNull { track ->
                 val url = track.url.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val resolvedUrl = runCatching { resolveToken(url) }.getOrNull() ?: url
                 Subtitle(
-                    url = resolvedUrl,
+                    url = tokenUrl(url),
                     label = track.label.ifBlank { track.language.ifBlank { "Subtitles" } },
                     language = track.language.ifBlank { "und" },
                     isDefault = track.isDefault,
@@ -79,7 +82,7 @@ class AniLightProvider(private val client: OkHttpClient) {
             }
             return@withContext EpisodeSources(
                 url = resolved,
-                pageUrl = "$SITE/",
+                pageUrl = "$site/",
                 qualities = payload.sources.map { it.quality }.filter { it.isNotBlank() }.distinct(),
                 subtitles = subtitles,
                 kind = kind,
@@ -119,7 +122,7 @@ class AniLightProvider(private val client: OkHttpClient) {
     }
 
     private fun search(query: String): List<LightShow> {
-        val url = "$API/search?q=${encode(query)}&hideAdult=true"
+        val url = "$api/search?q=${encode(query)}&hideAdult=true"
         val response = execute(url, accept = "application/json, text/plain, */*")
         if (response.code !in 200..299) throw IOException("AniLight search HTTP ${response.code}")
         val array = runCatching { JSONArray(response.body) }.getOrNull() ?: return emptyList()
@@ -154,7 +157,7 @@ class AniLightProvider(private val client: OkHttpClient) {
         audio: AudioPreference
     ): LightPayload {
         val language = if (audio == AudioPreference.DUB) "dub" else "sub"
-        val url = "$API/sources?id=${show.id}&episode=$episode&language=$language"
+        val url = "$api/sources?id=${show.id}&episode=$episode&language=$language"
         for (attempt in 0..1) {
             val token = ensureSession(force = attempt > 0)
             val response = execute(
@@ -224,16 +227,15 @@ class AniLightProvider(private val client: OkHttpClient) {
         return LightPayload(sources, tracks, actual)
     }
 
+    private fun tokenUrl(token: String): String =
+        if (token.startsWith("http://") || token.startsWith("https://")) token else "$api/lb/e/$token"
+
     private fun resolveToken(token: String): String {
-        val url = if (token.startsWith("http://") || token.startsWith("https://")) {
-            token
-        } else {
-            "$API/lb/e/$token"
-        }
+        val url = tokenUrl(token)
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
-            .header("Referer", "$SITE/")
+            .header("Referer", "$site/")
             .header("Accept", "*/*")
             .build()
         client.newCall(request).executeSource().use { response ->
@@ -250,9 +252,9 @@ class AniLightProvider(private val client: OkHttpClient) {
         val body = JSONObject().put("token", "direct").toString()
             .toRequestBody("application/json; charset=utf-8".toMediaType())
         val request = Request.Builder()
-            .url("$API/sources/verify")
+            .url("$api/sources/verify")
             .header("User-Agent", USER_AGENT)
-            .header("Referer", "$SITE/")
+            .header("Referer", "$site/")
             .header("Accept", "application/json, text/plain, */*")
             .post(body)
             .build()
@@ -275,7 +277,7 @@ class AniLightProvider(private val client: OkHttpClient) {
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
-            .header("Referer", "$SITE/")
+            .header("Referer", "$site/")
             .header("Accept", accept)
         if (session != null) builder.header("x-source-session", session)
         val request = builder.build()

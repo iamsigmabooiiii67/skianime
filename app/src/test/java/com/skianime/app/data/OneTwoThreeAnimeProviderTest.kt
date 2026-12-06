@@ -23,6 +23,8 @@ class OneTwoThreeAnimeProviderTest {
     private var failedIds = emptySet<String>()
     private var episodeListStatus = 200
     private var tracks = JSONArray()
+    private var rejectPunctuatedSearch = false
+    private val searches = CopyOnWriteArrayList<String>()
     private lateinit var provider: OneTwoThreeAnimeProvider
     private val anime = Anime(
         id = 42,
@@ -138,17 +140,45 @@ class OneTwoThreeAnimeProviderTest {
         assertEquals(SubtitleType.UNKNOWN, source.subtitleType)
     }
 
+    @Test
+    fun retriesPunctuatedTitlesWithAShortQueryForEpisode92InSubAndDub() = runBlocking {
+        rejectPunctuatedSearch = true
+        episodeLinks = listOf("1" to "1", "92" to "92", "293" to "293")
+        val boruto = anime.copy(
+            id = 97938, idMal = 34566, titleEnglish = "Boruto: Naruto Next Generations",
+            titleRomaji = "BORUTO: NARUTO NEXT GENERATIONS", episodes = 293
+        )
+
+        val sub = provider.sources(boruto, 92, AudioPreference.SUB)
+        val dub = provider.sources(boruto, 92, AudioPreference.DUB)
+
+        assertEquals(server.url("/video/sub-92.m3u8").toString(), sub.url)
+        assertEquals(server.url("/video/dub-92.m3u8").toString(), dub.url)
+        assertEquals(AudioPreference.SUB, sub.audio)
+        assertEquals(AudioPreference.DUB, dub.audio)
+        assertEquals(listOf("$SLUG/92", "$SLUG-dub/92"), resolvedIds.toList())
+        assertTrue(searches.any { it == "Boruto" || it == "boruto" })
+    }
+
     private fun respond(request: RecordedRequest): MockResponse {
         val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
         return when (url.encodedPath) {
-            "/ajax/film/search" -> jsonResponse(
+            "/ajax/film/search" -> {
+                val query = url.queryParameter("keyword").orEmpty()
+                searches += query
+                if (rejectPunctuatedSearch && !query.equals("boruto", ignoreCase = true)) {
+                    return jsonResponse("html", "<div>No Suggestions! Try JP name in EN.</div>")
+                }
+                val title = if (rejectPunctuatedSearch) "Boruto: Naruto Next Generations" else anime.titleRomaji
+                jsonResponse(
                 "html",
                 """<div class="item">
-                    <a data-jtitle="${anime.titleRomaji}" href="/anime/$SLUG">${anime.titleEnglish}</a>
+                    <a data-jtitle="$title" href="/anime/$SLUG">$title</a>
                 </div><div class="item">
-                    <a data-jtitle="${anime.titleRomaji} (Dub)" href="/anime/$SLUG-dub">${anime.titleEnglish} (Dub)</a>
+                    <a data-jtitle="$title (Dub)" href="/anime/$SLUG-dub">$title (Dub)</a>
                 </div>"""
-            )
+                )
+            }
             "/ajax/film/sv" -> {
                 val slug = url.queryParameter("id") ?: return MockResponse().setResponseCode(400)
                 val html = episodeLinks.joinToString("") { (number, id) ->

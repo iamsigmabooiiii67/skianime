@@ -60,7 +60,10 @@ class OneTwoThreeAnimeProvider(
 
         val candidates = linkedMapOf<String, AnimeCandidate>()
         val wantsDub = audio == AudioPreference.DUB
-        for (query in titles.take(MAX_SEARCH_QUERIES)) {
+        val queries = titles.flatMap { title ->
+            listOf(title, normalizeTitle(title), title.substringBefore(':').trim())
+        }.filter { it.length >= 3 }.distinctBy { it.lowercase() }
+        for (query in queries.take(MAX_SEARCH_QUERIES)) {
             for (candidate in runCatching { search(query) }.getOrDefault(emptyList())) {
                 if (candidates.containsKey(candidate.slug)) continue
                 val score = bestTitleScore(titles, candidate.titles) + audioBonus(audio, candidate.isDub)
@@ -263,7 +266,7 @@ class OneTwoThreeAnimeProvider(
 
     private companion object {
         const val SITE = "https://123animehub.cc"
-        const val MAX_SEARCH_QUERIES = 2
+        const val MAX_SEARCH_QUERIES = 6
         const val MAX_CANDIDATES = 2
         const val EXACT_AUDIO_MATCH = 1.0
         const val HTML_ACCEPT =
