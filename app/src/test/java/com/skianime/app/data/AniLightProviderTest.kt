@@ -90,4 +90,7 @@ class AniLightProviderTest {
         assertEquals(1, requests.count { it == "/api/sources/verify" })
         assertEquals(2, requests.count { it.startsWith("/api/sources?") && it.contains("episode=92") })
     }
+
+    private fun json(body: String): MockResponse =
+        MockResponse().setHeader("Content-Type", "application/json").setBody(body)
 }
