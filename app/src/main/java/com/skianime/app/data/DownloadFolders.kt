@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import java.io.IOException
@@ -24,7 +25,7 @@ internal fun downloadDirectory(context: Context, value: String, tree: Boolean = 
     val uri = Uri.parse(value)
     return when (uri.scheme) {
         "file" -> appDownloadFile(context, uri)?.let(DocumentFile::fromFile)
-        "content" -> if (tree) DocumentFile.fromTreeUri(context, uri) else DocumentFile.fromSingleUri(context, uri)
+        "content" -> if (tree || DocumentsContract.isTreeUri(uri)) DocumentFile.fromTreeUri(context, uri) else DocumentFile.fromSingleUri(context, uri)
         else -> null
     }
 }

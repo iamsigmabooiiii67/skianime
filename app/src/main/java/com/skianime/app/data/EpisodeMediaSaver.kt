@@ -12,6 +12,7 @@ import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
 import java.io.IOException
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -22,6 +23,7 @@ internal class EpisodeMediaSaver(
     private val http: DownloadHttp,
     private val folder: DocumentFile,
     private val referer: String,
+    private val checkpoint: DownloadCheckpoint? = null,
     private val onProgress: suspend (Int, Long) -> Unit
 ) {
     private var bytes = 0L
@@ -29,6 +31,8 @@ internal class EpisodeMediaSaver(
     private var total = 0
     private var fileNumber = 0
     private val resources = mutableMapOf<String, String>()
+    private val playlistIdentities = mutableMapOf<String, String>()
+    private var resourceScope = ""
 
     suspend fun save(source: EpisodeSources, quality: String): EpisodeSources {
         val localUrl = when (source.kind) {
@@ -121,10 +125,14 @@ internal class EpisodeMediaSaver(
         val upstream = http.originalUrl(url)
         val text = http.text(upstream, referer)
         val parser = if (master == null) HlsPlaylistParser() else HlsPlaylistParser(master, null)
-        return text.byteInputStream().use { parser.parse(Uri.parse(upstream), it) }
+        val parsed = text.byteInputStream().use { parser.parse(Uri.parse(upstream), it) }
+        playlistIdentities[parsed.baseUri] = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return parsed
     }
 
     private suspend fun mediaPlaylist(playlist: HlsMediaPlaylist, name: String): String {
+        resourceScope = playlistIdentities[playlist.baseUri].orEmpty()
         if (!playlist.hasEndTag || playlist.segments.isEmpty()) {
             throw IOException("This episode is not a complete downloadable stream")
         }
@@ -205,28 +213,52 @@ internal class EpisodeMediaSaver(
     ): String {
         currentCoroutineContext().ensureActive()
         val upstream = http.originalUrl(url)
-        val key = "$upstream|${range?.offset}|${range?.length}"
+        val key = "$resourceScope|$upstream|${range?.offset}|${range?.length}"
         resources[key]?.let { return it }
-        val target = folder.createFile(mime, name) ?: error("Could not create download file")
-        val count = http.copy(
+        val saved = checkpoint?.get(key)
+        val target = saved?.uri?.let { downloadDirectory(context, it) }?.takeIf { it.exists() }
+            ?: folder.findFile(name)
+            ?: folder.createFile(mime, name) ?: error("Could not create download file")
+        if (saved?.complete == true && target.length() == saved.bytes && saved.bytes > 0) {
+            bytes += saved.bytes
+            resources[key] = target.uri.toString()
+            onProgress(percent(), bytes)
+            return target.uri.toString()
+        }
+        var metadata = saved?.copy(uri = target.uri.toString(), complete = false)
+            ?: SavedResource(target.uri.toString())
+        val count = try { http.copyResumable(
             upstream,
             referer,
             range,
-            output = { context.contentResolver.openOutputStream(target.uri, "wt") ?: error("Could not open download file") },
+            previous = metadata,
+            actualSize = target.length(),
+            output = { append -> context.contentResolver.openOutputStream(target.uri, if (append) "wa" else "wt")
+                ?: error("Could not open download file") },
+            onHeaders = { headers ->
+                metadata = headers.copy(uri = target.uri.toString())
+                checkpoint?.put(key, metadata, force = true)
+            },
             onBytes = { copied, length ->
+                metadata = metadata.copy(bytes = copied, total = length)
+                checkpoint?.put(key, metadata)
                 val progress = if (reportPercent && length > 0) {
                     (copied * 100 / length).toInt().coerceIn(0, 99)
                 } else percent()
                 onProgress(progress, bytes + copied)
             }
-        )
+        ) } catch (changed: DownloadEntityChanged) {
+            checkpoint?.put(key, SavedResource(target.uri.toString()), force = true)
+            throw changed
+        }
+        checkpoint?.put(key, metadata.copy(bytes = count, total = count, complete = true), force = true)
         bytes += count
         resources[key] = target.uri.toString()
         return target.uri.toString()
     }
 
     private fun textFile(name: String, text: String, mime: String = "application/vnd.apple.mpegurl"): String {
-        val target = folder.createFile(mime, name) ?: error("Could not save playlist or subtitles")
+        val target = folder.findFile(name) ?: folder.createFile(mime, name) ?: error("Could not save playlist or subtitles")
         val output = context.contentResolver.openOutputStream(target.uri, "wt") ?: error("Could not open download file")
         output.bufferedWriter().use { it.write(text) }
         return target.uri.toString()

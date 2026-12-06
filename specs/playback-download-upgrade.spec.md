@@ -23,9 +23,9 @@ Network failures shall preserve resumable state and retry with backoff. Changed 
 
 ## Delivery
 
-- [ ] Source scheduler and provider health tests
+- [x] Source scheduler and provider health tests (98 tests passed in Actions 47711415371 and release run 47712006654)
 - [ ] Checkpointed downloads, batch UI, constraints and concurrency tests
-- [ ] Disk cache and storage controls
+- [x] Disk cache and storage controls (v0.9.22)
 - [ ] Subtitle controls and TV focus restoration
 - [ ] Pairing backend, app flow, deployment and live verification
 - [ ] PiP and media controls
@@ -33,3 +33,5 @@ Network failures shall preserve resumable state and retry with backoff. Changed 
 - [ ] Full regression suite and verified Actions release
 
 Physical TV/ARMv7 playback and performance still require device confirmation.
+
+v0.9.22 was published by Actions run 47712006654 from 22bb4fb0d33008548e31109f9d44143937646c5d. Its published APK matches the final CI artifact byte for byte: SHA-256 `89dfd63ad95ddb7a53c7a82edbb110f2f9e74534138e7f1ae6f2c8c97169ad28`. The signing certificate SHA-256 remains `0eb25f4daac4b6d7625882e7fedab303c60b4ddf23390d03358f13d9422b6e35`.

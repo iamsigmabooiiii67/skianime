@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -92,6 +93,7 @@ fun DetailScreen(
     var pendingDownload by remember { mutableStateOf<DownloadChoice?>(null) }
     var downloadAudio by remember { mutableStateOf(AudioPreference.SUB) }
     var downloadQuality by remember { mutableStateOf("auto") }
+    var downloadEndEpisode by remember { mutableIntStateOf(1) }
     var attempt by remember { mutableIntStateOf(0) }
     var watched by remember(animeId) {
         mutableStateOf(container.watch.watchedEpisodes(animeId))
@@ -110,10 +112,12 @@ fun DetailScreen(
 
     fun enqueueDownload(choice: DownloadChoice, folder: String) {
         val current = anime ?: return
-        EpisodeDownloads.enqueue(context, current, choice, folder)
+        val selected = episodes.map { it.number }.filter { it in choice.episode..downloadEndEpisode }
+            .ifEmpty { listOf(choice.episode) }
+        val count = EpisodeDownloads.enqueueBatch(context, current, selected, choice.audio, choice.quality, folder)
         Toast.makeText(
             context,
-            "${current.displayTitle} · episode ${choice.episode} added to downloads",
+            "${current.displayTitle} · $count episode(s) added to downloads",
             Toast.LENGTH_SHORT
         ).show()
     }
@@ -201,6 +205,7 @@ fun DetailScreen(
                     onDownload = { episode ->
                         downloadAudio = audioPreference
                         downloadQuality = "auto"
+                        downloadEndEpisode = episode
                         downloadChoice = DownloadChoice(episode, audioPreference, "auto")
                     },
                     onTrack = { showTrack = true },
@@ -244,6 +249,9 @@ fun DetailScreen(
 
     downloadChoice?.let { choice ->
         DownloadDialog(
+            startEpisode = choice.episode,
+            lastEpisode = episodes.maxOfOrNull { it.number } ?: choice.episode,
+            onEndChange = { downloadEndEpisode = it },
             audio = downloadAudio,
             quality = downloadQuality,
             onAudioChange = { downloadAudio = it },
@@ -678,6 +686,9 @@ private fun TrackDialog(
 
 @Composable
 private fun DownloadDialog(
+    startEpisode: Int,
+    lastEpisode: Int,
+    onEndChange: (Int) -> Unit,
     audio: AudioPreference,
     quality: String,
     onAudioChange: (AudioPreference) -> Unit,
@@ -686,11 +697,20 @@ private fun DownloadDialog(
     onConfirm: () -> Unit
 ) {
     val qualities = listOf("auto", "1080p", "720p", "480p")
+    var endText by remember(startEpisode) { mutableStateOf(startEpisode.toString()) }
+    val endEpisode = endText.toIntOrNull()
+    val valid = endEpisode != null && endEpisode in startEpisode..minOf(lastEpisode, startEpisode + 99)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Download episode") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Starting at episode $startEpisode")
+                OutlinedTextField(value = endText, onValueChange = {
+                    endText = it.filter(Char::isDigit).take(5)
+                    endText.toIntOrNull()?.let(onEndChange)
+                }, label = { Text("Through episode") }, singleLine = true, isError = !valid,
+                    supportingText = { Text("Choose one episode or a range of up to 100.") })
                 Text("Audio", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AudioPreference.entries.forEach { option ->
@@ -718,7 +738,7 @@ private fun DownloadDialog(
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("Download") } },
+        confirmButton = { TextButton(onClick = onConfirm, enabled = valid) { Text("Download") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

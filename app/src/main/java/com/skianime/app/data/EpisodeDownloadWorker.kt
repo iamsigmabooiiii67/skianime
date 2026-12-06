@@ -3,6 +3,7 @@ package com.skianime.app.data
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -10,6 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.work.Constraints
+import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
@@ -23,6 +25,8 @@ import com.skianime.app.MainActivity
 import com.skianime.app.R
 import com.skianime.app.SkianimeApp
 import java.io.IOException
+import java.io.File
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -41,9 +45,7 @@ object EpisodeDownloads {
         choice: DownloadChoice,
         folderUri: String
     ): OneTimeWorkRequest {
-        val request = OneTimeWorkRequestBuilder<EpisodeDownloadWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .build()
+        val request = request(context)
         val entry = EpisodeDownload(
             id = request.id.toString(),
             anime = anime,
@@ -57,17 +59,73 @@ object EpisodeDownloads {
         return request
     }
 
-    fun cancel(context: Context, id: String) {
-        WorkManager.getInstance(context).cancelUniqueWork(id)
-        (context.applicationContext as SkianimeApp).container.downloads.update(id) {
-            it.copy(state = DownloadState.CANCELLED, message = "Cancelled")
+    fun enqueueBatch(context: Context, anime: Anime, episodes: List<Int>, audio: AudioPreference, quality: String, folder: String): Int {
+        val store = (context.applicationContext as SkianimeApp).container.downloads
+        val requests = mutableListOf<OneTimeWorkRequest>()
+        val entries = mutableListOf<EpisodeDownload>()
+        episodes.distinct().filter { it > 0 }.take(100).forEach { episode ->
+            val exists = store.entries.value.any { it.anime.id == anime.id && it.episode == episode && it.audio == audio &&
+                it.quality == quality && it.state !in setOf(DownloadState.CANCELLED, DownloadState.FAILED) }
+            if (!exists) {
+                val request = request(context)
+                requests += request
+                entries += EpisodeDownload(request.id.toString(), anime, episode, audio, quality, folder)
+            }
         }
+        if (requests.isNotEmpty()) {
+            store.putAll(entries)
+            WorkManager.getInstance(context).enqueue(requests)
+        }
+        return requests.size
+    }
+
+    fun pause(context: Context, id: String) = stop(context, id, DownloadState.PAUSED)
+
+    fun refreshNetworkPolicy(context: Context) {
+        val store = (context.applicationContext as SkianimeApp).container.downloads
+        store.entries.value.filter { it.state == DownloadState.RUNNING || it.state == DownloadState.QUEUED }.forEach {
+            pause(context, it.id)
+            resume(context, it.id)
+        }
+    }
+
+    fun resume(context: Context, id: String) {
+        val store = (context.applicationContext as SkianimeApp).container.downloads
+        val entry = store.get(id) ?: return
+        if (entry.state in setOf(DownloadState.RUNNING, DownloadState.QUEUED, DownloadState.COMPLETE)) return
+        val request = request(context, id)
+        store.update(id) { it.copy(state = DownloadState.QUEUED, message = null, workId = request.id.toString()) }
+        WorkManager.getInstance(context).enqueueUniqueWork(id, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    private fun request(context: Context, id: String? = null): OneTimeWorkRequest {
+        val settings = (context.applicationContext as SkianimeApp).container.settings
+        return OneTimeWorkRequestBuilder<EpisodeDownloadWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(
+                if (settings.downloadWifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED).build())
+            .setInputData(if (id == null) workDataOf() else workDataOf("download_id" to id))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .addTag("episode-download")
+            .build()
+    }
+
+    fun cancel(context: Context, id: String) {
+        stop(context, id, DownloadState.CANCELLED)
+    }
+
+    private fun stop(context: Context, id: String, state: DownloadState) {
+        val store = (context.applicationContext as SkianimeApp).container.downloads
+        val entry = store.get(id) ?: return
+        store.update(id) { it.copy(state = state, message = if (state == DownloadState.PAUSED) "Paused" else "Cancelled") }
+        runCatching { UUID.fromString(entry.workId) }.getOrNull()?.let { WorkManager.getInstance(context).cancelWorkById(it) }
     }
 
     suspend fun remove(context: Context, id: String) = withContext(Dispatchers.IO) {
         val store = (context.applicationContext as SkianimeApp).container.downloads
         val entry = store.get(id) ?: return@withContext
         if (entry.state == DownloadState.RUNNING || entry.state == DownloadState.QUEUED) return@withContext
+        DownloadSlots.awaitIdle(id)
+        if (store.get(id)?.state in setOf(DownloadState.RUNNING, DownloadState.QUEUED)) return@withContext
         entry.directoryUri?.let {
             val directory = downloadDirectory(context, it)
             if (directory != null && directory.exists() && !directory.delete()) {
@@ -75,6 +133,18 @@ object EpisodeDownloads {
             }
         }
         store.remove(id)
+        checkpointFile(context, id).delete()
+    }
+}
+
+internal fun checkpointFile(context: Context, id: String): File =
+    File(context.noBackupFilesDir, "download-checkpoints/${id.replace(Regex("[^a-zA-Z0-9-]"), "")}.json")
+
+class DownloadActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getStringExtra("download_id") ?: return
+        if (intent.action == "com.skianime.app.DOWNLOAD_PAUSE") EpisodeDownloads.pause(context, id)
+        else if (intent.action == "com.skianime.app.DOWNLOAD_CANCEL") EpisodeDownloads.cancel(context, id)
     }
 }
 
@@ -82,50 +152,61 @@ class EpisodeDownloadWorker(context: Context, params: WorkerParameters) : Corout
     private val container = (context.applicationContext as SkianimeApp).container
     private val store = container.downloads
     private val downloadId = params.inputData.getString("download_id") ?: id.toString()
-    private var directory: DocumentFile? = null
     private var succeeded = false
+    private var acquired = false
 
     override suspend fun doWork(): Result {
         val entry = store.get(downloadId) ?: return Result.failure()
-        if (entry.state == DownloadState.CANCELLED) return Result.failure()
+        if (entry.workId != id.toString()) return Result.failure()
+        if (entry.state in setOf(DownloadState.CANCELLED, DownloadState.PAUSED, DownloadState.COMPLETE)) return Result.failure()
         return try {
             setForeground(getForegroundInfo())
+            DownloadSlots.acquire(downloadId, container.settings.downloadConcurrency)
+            acquired = true
+            val latest = store.get(downloadId) ?: return Result.failure()
+            if (latest.workId != id.toString() || latest.state in setOf(DownloadState.PAUSED, DownloadState.CANCELLED)) return Result.failure()
             withContext(Dispatchers.IO) {
                 withSourceRequests {
-                    entry.directoryUri?.let { old ->
-                        val file = downloadDirectory(applicationContext, old)
-                        file?.delete()
-                    }
                     store.update(downloadId) {
-                        it.copy(state = DownloadState.RUNNING, progress = 0, bytes = 0, source = null, message = null)
+                        it.copy(state = DownloadState.RUNNING, message = null)
                     }
                     val root = downloadDirectory(applicationContext, entry.folderUri, tree = true)
                         ?.takeIf { it.isDirectory && it.canWrite() }
                         ?: throw IOException("Choose a writable download folder in Settings")
                     val name = entry.anime.displayTitle.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ")
                         .trim().take(70).ifBlank { "Episode" }
-                    val folder = root.createDirectory("$name - E${entry.episode} - ${entry.audio.label} - ${downloadId.take(8)}")
+                    val folder = entry.directoryUri?.let { downloadDirectory(applicationContext, it) }?.takeIf { it.isDirectory && it.canWrite() }
+                        ?: root.createDirectory("$name - E${entry.episode} - ${entry.audio.label} - ${downloadId.take(8)}")
                         ?: throw IOException("Could not create episode folder")
-                    directory = folder
                     store.update(downloadId) { it.copy(directoryUri = folder.uri.toString()) }
-                    val source = container.repo.sources(
+                    if (runAttemptCount > 0) container.repo.invalidateSource(entry.anime.id, entry.episode, entry.audio)
+                    val source = entry.source?.takeIf { runAttemptCount == 0 && it.url.startsWith("https://") }
+                        ?: container.repo.sources(
                         entry.anime,
                         entry.episode,
                         entry.audio,
                         quality = entry.quality
                     )
+                    store.update(downloadId) { it.copy(source = source, provider = source.provider) }
+                    val useRelay = container.mediaRoutes.useRelay(source, container.settings.playbackRelayUrl.value, container.settings.playbackRelayToken.value)
                     val http = DownloadHttp(
                         DOWNLOAD_CLIENT,
-                        container.settings.playbackRelayUrl.value,
+                        if (useRelay) container.settings.playbackRelayUrl.value else "",
                         container.settings.playbackRelayToken.value
                     )
-                    val saver = EpisodeMediaSaver(applicationContext, http, folder, source.pageUrl) { percent, bytes ->
+                    val checkpoint = DownloadCheckpoint(checkpointFile(applicationContext, downloadId), folder.uri.toString())
+                    var progressAt = 0L
+                    val saver = EpisodeMediaSaver(applicationContext, http, folder, source.pageUrl, checkpoint) { percent, bytes ->
                         currentCoroutineContext().ensureActive()
-                        store.update(downloadId) {
-                            if (it.state == DownloadState.CANCELLED) it
-                            else it.copy(progress = percent, bytes = bytes)
+                        val now = System.nanoTime()
+                        if (percent == 100 || now - progressAt >= 500_000_000L) {
+                            progressAt = now
+                            store.update(downloadId) {
+                                if (it.workId != id.toString() || it.state in setOf(DownloadState.CANCELLED, DownloadState.PAUSED)) it
+                                else it.copy(progress = percent, bytes = bytes)
+                            }
+                            setProgress(workDataOf("progress" to percent, "bytes" to bytes))
                         }
-                        setProgress(workDataOf("progress" to percent, "bytes" to bytes))
                     }
                     val local = saver.save(source, entry.quality)
                     val intervals = sourceResult(3_000L) {
@@ -133,7 +214,7 @@ class EpisodeDownloadWorker(context: Context, params: WorkerParameters) : Corout
                     }.getOrDefault(emptyList())
                     currentCoroutineContext().ensureActive()
                     store.update(downloadId) {
-                        it.copy(
+                        if (it.workId != id.toString() || it.state in setOf(DownloadState.CANCELLED, DownloadState.PAUSED)) it else it.copy(
                             state = DownloadState.COMPLETE,
                             progress = 100,
                             source = local,
@@ -142,26 +223,31 @@ class EpisodeDownloadWorker(context: Context, params: WorkerParameters) : Corout
                         )
                     }
                     succeeded = true
+                    checkpoint.clear()
                 }
             }
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            val retry = failure is IOException && runAttemptCount < 3 &&
+                !Regex("permission|writable|folder|space", RegexOption.IGNORE_CASE).containsMatchIn(failure.message.orEmpty())
             store.update(downloadId) {
-                if (it.state == DownloadState.CANCELLED) it
-                else it.copy(state = DownloadState.FAILED, progress = 0, source = null, message = failure.message ?: "Download failed")
+                if (it.workId != id.toString() || it.state in setOf(DownloadState.CANCELLED, DownloadState.PAUSED)) it
+                else it.copy(state = if (retry) DownloadState.QUEUED else DownloadState.FAILED, source = null,
+                    message = if (retry) "Connection interrupted; retrying from saved files" else failure.message ?: "Download failed")
             }
-            Result.failure()
+            container.mediaRoutes.invalidate(entry.source)
+            if (retry) Result.retry() else Result.failure()
         } finally {
             if (!succeeded) {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    directory?.delete()
                     store.update(downloadId) {
-                        it.copy(directoryUri = null, source = null, bytes = 0, progress = 0)
+                        if (it.workId == id.toString() && it.state == DownloadState.RUNNING) it.copy(state = DownloadState.QUEUED, message = "Interrupted; saved files retained") else it
                     }
                 }
             }
+            if (acquired) withContext(NonCancellable) { DownloadSlots.release(downloadId) }
         }
     }
 
@@ -189,17 +275,20 @@ class EpisodeDownloadWorker(context: Context, params: WorkerParameters) : Corout
             .setContentIntent(open)
             .setProgress(100, entry?.progress ?: 0, entry == null || entry.progress == 0)
             .setOngoing(true)
-            .addAction(
-                R.drawable.ic_notification,
-                "Cancel",
-                WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
-            )
+            .addAction(R.drawable.ic_notification, "Pause", actionIntent("com.skianime.app.DOWNLOAD_PAUSE"))
+            .addAction(R.drawable.ic_notification, "Cancel", actionIntent("com.skianime.app.DOWNLOAD_CANCEL"))
             .build()
         val notificationId = id.hashCode() and Int.MAX_VALUE
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else ForegroundInfo(notificationId, notification)
     }
+
+    private fun actionIntent(action: String): PendingIntent = PendingIntent.getBroadcast(
+        applicationContext, (downloadId + action).hashCode(),
+        Intent(applicationContext, DownloadActionReceiver::class.java).setAction(action).putExtra("download_id", downloadId),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     private companion object {
         const val CHANNEL_ID = "episode-downloads"

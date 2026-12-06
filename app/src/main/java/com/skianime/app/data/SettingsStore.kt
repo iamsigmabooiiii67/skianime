@@ -45,6 +45,8 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
         MutableStateFlow(prefs.getString(KEY_DOWNLOAD_FOLDER, "").orEmpty())
     private val _searchHistory = MutableStateFlow(loadSearchHistory())
     private val _playbackCacheMb = MutableStateFlow(prefs.getInt("playback_cache_mb", 256).coerceIn(0, 2048))
+    private val _downloadWifiOnly = MutableStateFlow(prefs.getBoolean("download_wifi_only", false))
+    private val _downloadConcurrency = MutableStateFlow(prefs.getInt("download_concurrency", 1).coerceIn(1, 3))
 
     val anilistToken: StateFlow<String> = accounts.anilistToken
     val malToken: StateFlow<String> = accounts.malToken
@@ -62,6 +64,19 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     val downloadFolderUri: StateFlow<String> = _downloadFolderUri.asStateFlow()
     val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
     val playbackCacheMb: StateFlow<Int> = _playbackCacheMb.asStateFlow()
+    val downloadWifiOnly: StateFlow<Boolean> = _downloadWifiOnly.asStateFlow()
+    val downloadConcurrency: StateFlow<Int> = _downloadConcurrency.asStateFlow()
+
+    fun setDownloadWifiOnly(value: Boolean) {
+        prefs.edit().putBoolean("download_wifi_only", value).apply()
+        _downloadWifiOnly.value = value
+    }
+
+    fun setDownloadConcurrency(value: Int) {
+        val limit = value.coerceIn(1, 3)
+        prefs.edit().putInt("download_concurrency", limit).apply()
+        _downloadConcurrency.value = limit
+    }
 
     fun setPlaybackCacheMb(value: Int) {
         val mb = value.coerceIn(0, 2048)

@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class DownloadState { QUEUED, RUNNING, COMPLETE, FAILED, CANCELLED }
+enum class DownloadState { QUEUED, RUNNING, PAUSED, COMPLETE, FAILED, CANCELLED }
 
 data class EpisodeDownload(
     val id: String,
@@ -22,7 +22,8 @@ data class EpisodeDownload(
     val directoryUri: String? = null,
     val source: EpisodeSources? = null,
     val message: String? = null,
-    val skipIntervals: List<SkipInterval> = emptyList()
+    val skipIntervals: List<SkipInterval> = emptyList(),
+    val workId: String = id
 ) {
     val episodeLabel: String get() = "Episode $episode · ${audio.label} · $quality"
     val displayLabel: String get() = "${anime.displayTitle} · $episodeLabel"
@@ -39,6 +40,12 @@ class DownloadStore(context: Context) {
     @Synchronized
     fun put(entry: EpisodeDownload) {
         persist(listOf(entry) + _entries.value.filterNot { it.id == entry.id })
+    }
+
+    @Synchronized
+    fun putAll(entries: List<EpisodeDownload>) {
+        val ids = entries.map { it.id }.toSet()
+        persist(entries + _entries.value.filterNot { it.id in ids })
     }
 
     @Synchronized
@@ -68,6 +75,7 @@ class DownloadStore(context: Context) {
 
     private fun encode(entry: EpisodeDownload): JSONObject = JSONObject()
         .put("id", entry.id)
+        .put("workId", entry.workId)
         .put("animeId", entry.anime.id)
         .put("malId", entry.anime.idMal ?: 0)
         .put("title", entry.anime.displayTitle)
@@ -94,6 +102,7 @@ class DownloadStore(context: Context) {
         .apply {
             entry.source?.let { source ->
                 put("url", source.url)
+                put("pageUrl", source.pageUrl)
                 put("kind", source.kind.name)
                 put("subtitleType", source.subtitleType.name)
                 put("subtitles", JSONArray().apply {
@@ -117,6 +126,7 @@ class DownloadStore(context: Context) {
         val intervals = json.optJSONArray("skipIntervals") ?: JSONArray()
         return EpisodeDownload(
             id = json.getString("id"),
+            workId = json.optString("workId").ifBlank { json.getString("id") },
             anime = Anime(
                 id = json.getInt("animeId"),
                 idMal = json.optInt("malId").takeIf { it > 0 },
@@ -147,7 +157,7 @@ class DownloadStore(context: Context) {
             source = url?.let {
                 EpisodeSources(
                     url = it,
-                    pageUrl = "",
+                    pageUrl = json.optString("pageUrl"),
                     qualities = listOf(quality),
                     subtitles = (0 until subtitles.length()).map { index ->
                         val subtitle = subtitles.getJSONObject(index)
@@ -161,6 +171,7 @@ class DownloadStore(context: Context) {
                     },
                     kind = PlaybackKind.valueOf(json.getString("kind")),
                     audio = audio,
+                    provider = json.optString("provider").takeIf { it.isNotBlank() },
                     subtitleType = SubtitleType.entries.firstOrNull { type -> type.name == json.optString("subtitleType") }
                         ?: SubtitleType.UNKNOWN
                 )

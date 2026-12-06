@@ -68,6 +68,8 @@ fun SettingsScreen(container: AppContainer, onOfflinePlay: (String) -> Unit = {}
     val downloads by container.downloads.entries.collectAsStateWithLifecycle()
     val cacheMb by container.settings.playbackCacheMb.collectAsStateWithLifecycle()
     val cacheStatus by container.playbackCache.status.collectAsStateWithLifecycle()
+    val wifiOnly by container.settings.downloadWifiOnly.collectAsStateWithLifecycle()
+    val downloadLimit by container.settings.downloadConcurrency.collectAsStateWithLifecycle()
 
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateFile by remember { mutableStateOf<File?>(null) }
@@ -250,6 +252,23 @@ fun SettingsScreen(container: AppContainer, onOfflinePlay: (String) -> Unit = {}
             }
 
             SettingsSection("Downloads") {
+                PreferenceSwitch(
+                    title = "Wi-Fi / unmetered downloads only",
+                    description = "Wait for an unmetered Wi-Fi or Ethernet connection. Changing this requeues active downloads without discarding saved files.",
+                    checked = wifiOnly,
+                    onCheckedChange = {
+                        container.settings.setDownloadWifiOnly(it)
+                        EpisodeDownloads.refreshNetworkPolicy(context)
+                    }
+                )
+                Text("Simultaneous downloads", style = MaterialTheme.typography.labelLarge)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    (1..3).forEach { limit ->
+                        SegmentedButton(selected = downloadLimit == limit,
+                            onClick = { container.settings.setDownloadConcurrency(limit) },
+                            shape = SegmentedButtonDefaults.itemShape(limit - 1, 3)) { Text(limit.toString()) }
+                    }
+                }
                 Text(
                     when {
                         downloadFolderUri.isBlank() -> "Choose a folder when you download an episode. Downloads run in the background."
@@ -283,6 +302,7 @@ fun SettingsScreen(container: AppContainer, onOfflinePlay: (String) -> Unit = {}
                             when (download.state) {
                                 DownloadState.QUEUED -> "Queued: ${download.anime.displayTitle}, episode ${download.episode}"
                                 DownloadState.RUNNING -> "Downloading ${download.anime.displayTitle}, episode ${download.episode} · ${download.progress}% · ${formatBytes(download.bytes)}"
+                                DownloadState.PAUSED -> "Paused · ${download.progress}% · ${formatBytes(download.bytes)} saved"
                                 DownloadState.COMPLETE -> "Downloaded ${download.anime.displayTitle}, episode ${download.episode} · ${formatBytes(download.bytes)}"
                                 DownloadState.FAILED -> download.message ?: "Download failed"
                                 DownloadState.CANCELLED -> "Cancelled"
@@ -305,19 +325,15 @@ fun SettingsScreen(container: AppContainer, onOfflinePlay: (String) -> Unit = {}
                             if (download.state == DownloadState.RUNNING ||
                                 download.state == DownloadState.QUEUED
                             ) {
+                                TextButton(onClick = { EpisodeDownloads.pause(context, download.id) }) { Text("Pause") }
                                 TextButton(onClick = { EpisodeDownloads.cancel(context, download.id) }) {
                                     Text("Cancel")
                                 }
                             }
-                            if (download.state == DownloadState.FAILED || download.state == DownloadState.CANCELLED) {
+                            if (download.state == DownloadState.PAUSED || download.state == DownloadState.FAILED || download.state == DownloadState.CANCELLED) {
                                 TextButton(onClick = {
-                                    EpisodeDownloads.enqueue(
-                                        context,
-                                        download.anime,
-                                        com.skianime.app.data.DownloadChoice(download.episode, download.audio, download.quality),
-                                        downloadFolderUri.ifBlank { download.folderUri }
-                                    )
-                                }) { Text("Retry") }
+                                    EpisodeDownloads.resume(context, download.id)
+                                }) { Text(if (download.state == DownloadState.PAUSED) "Resume" else "Retry") }
                             }
                             TextButton(
                                 enabled = download.state != DownloadState.RUNNING && download.state != DownloadState.QUEUED,
