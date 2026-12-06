@@ -110,7 +110,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.name }}
-          name: Skianime v${{ steps.version.outputs.name }} - Source lookup fixes
+          name: Skianime v${{ steps.version.outputs.name }} - Faster sources and playback recovery
           target_commitish: ${{ github.sha }}
           body_path: .github/release-notes.md
           fail_on_unmatched_files: true
