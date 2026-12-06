@@ -1,5 +1,19 @@
 # Current work
 
+## v0.9.21
+
+- [x] Reproduce Boruto episode 92 failures and distinguish server lookup errors from built-in provider issues.
+- [x] Add normalized and shorter search fallbacks for 123Anime without guessing episode IDs.
+- [x] Return AniLight video without resolving every subtitle link first.
+- [x] Add regression tests for search fallback, Sub/Dub selection, subtitle loading, and session reuse.
+- [x] Verify all three providers resolve Boruto episode 92 in Sub and Dub in GitHub Actions.
+- [ ] Check returned live media responses and run the final regression suite in GitHub Actions.
+- [ ] Build, verify, and publish the v0.9.21 APK through GitHub Actions.
+- [ ] Compare the published APK with the CI artifact and the previous signing certificate.
+- [ ] Confirm playback and downloads on the user's device and Android TV hardware.
+
+The branch verification run passed all 88 tests. AniLight resolved Boruto episode 92 in roughly one second after removing the upfront subtitle requests. AniZone resolved successfully without a matching change; its earlier failure was not reproducible in the follow-up run.
+
 ## v0.9.20
 
 - [x] Fix AniList's post-login unsupported grant error without changing the working MAL login.

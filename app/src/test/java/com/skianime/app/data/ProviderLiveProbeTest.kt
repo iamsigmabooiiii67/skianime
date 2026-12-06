@@ -7,7 +7,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
-import org.json.JSONArray
+import okhttp3.Request
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,16 +20,7 @@ import java.util.concurrent.TimeUnit
 class ProviderLiveProbeTest {
     @Test
     fun resolvesBorutoEpisode92InBothAudioModes() = runBlocking {
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val response = chain.proceed(chain.request())
-            if (response.request.url.host == "anizone.to" && response.request.url.queryParameter("search") != null) {
-                val body = response.peekBody(MAX_SOURCE_TEXT_BYTES).string()
-                val calls = jsonCalls(body)
-                val parsed = calls.map { runCatching { JSONArray(it).length().toString() }.getOrElse { error -> error.message.orEmpty() } }
-                println("AniZone search HTTP ${response.code}, ${body.length} chars, JSON arrays=$parsed, title=${Regex("<title>(.*?)</title>").find(body)?.groupValues?.get(1)}")
-            }
-            response
-        }.connectTimeout(8, TimeUnit.SECONDS)
+        val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build()
         val zone = AniZoneProvider(client)
         val light = AniLightProvider(client)
@@ -49,7 +40,9 @@ class ProviderLiveProbeTest {
                 async {
                     slots.withPermit {
                         val start = System.nanoTime()
-                        val result = sourceResult(12_000, call)
+                        val result = sourceResult(12_000) {
+                            call().also { source -> verifyMedia(client, source) }
+                        }
                         val ms = (System.nanoTime() - start) / 1_000_000
                         val source = result.getOrNull()
                         val outcome = if (source != null) {
@@ -63,6 +56,27 @@ class ProviderLiveProbeTest {
         }.awaitAll()
         for (audio in AudioPreference.entries) {
             assertTrue("No direct ${audio.label} source resolved for Boruto 92", results.any { it.first == audio && it.second })
+        }
+    }
+
+    private fun verifyMedia(client: OkHttpClient, source: EpisodeSources) {
+        val request = Request.Builder().url(source.url)
+            .header("Referer", source.pageUrl)
+            .header("User-Agent", "Mozilla/5.0")
+            .header("Range", "bytes=0-1023")
+            .build()
+        client.newCall(request).executeSource().use { response ->
+            check(response.isSuccessful) { "Media HTTP ${response.code}" }
+            val body = response.peekBody(1024).bytes()
+            when (source.kind) {
+                PlaybackKind.HLS -> check(body.toString(Charsets.UTF_8).trimStart().startsWith("#EXTM3U")) {
+                    "Source did not return an HLS playlist"
+                }
+                PlaybackKind.PROGRESSIVE -> check(body.size >= 12 && body.copyOfRange(4, 8).toString(Charsets.US_ASCII) == "ftyp") {
+                    "Source did not return MP4 media"
+                }
+                PlaybackKind.EMBED -> error("Source requires a web player")
+            }
         }
     }
 }

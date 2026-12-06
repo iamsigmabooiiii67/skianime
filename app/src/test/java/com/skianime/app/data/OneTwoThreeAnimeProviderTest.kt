@@ -171,12 +171,12 @@ class OneTwoThreeAnimeProviderTest {
                 }
                 val title = if (rejectPunctuatedSearch) "Boruto: Naruto Next Generations" else anime.titleRomaji
                 jsonResponse(
-                "html",
-                """<div class="item">
-                    <a data-jtitle="$title" href="/anime/$SLUG">$title</a>
-                </div><div class="item">
-                    <a data-jtitle="$title (Dub)" href="/anime/$SLUG-dub">$title (Dub)</a>
-                </div>"""
+                    "html",
+                    """<div class="item">
+                        <a data-jtitle="$title" href="/anime/$SLUG">$title</a>
+                    </div><div class="item">
+                        <a data-jtitle="$title (Dub)" href="/anime/$SLUG-dub">$title (Dub)</a>
+                    </div>"""
                 )
             }
             "/ajax/film/sv" -> {
