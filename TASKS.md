@@ -10,8 +10,12 @@
 - [x] Sync Watching status and completed episode counts to connected accounts with retries and progress protection.
 - [x] Show AniList and MyAnimeList logos, sync status, and a manual sync action in Accounts.
 - [x] Identify anime, episode, audio, and quality in download entries and notifications.
-- [ ] Run regression tests, build and verify in GitHub Actions, and publish the verified APK.
+- [x] Run regression tests, build and verify in GitHub Actions, and publish the verified APK.
 - [ ] Confirm AniList browser sign-in and playback/download behavior on physical TV hardware.
+
+Published [v0.9.20](https://github.com/iamsigmabooiiii67/skianime/releases/tag/v0.9.20) from commit `150addf59696734f99458caa3ded9340adc04a6c` through [Actions run 47587910045](https://github.com/iamsigmabooiiii67/skianime/actions/runs/47587910045). All 84 tests passed with no failures or skipped tests. The APK passed signature, ARMv7, Android TV metadata, and account callback checks. The published APK matches the CI artifact byte for byte and uses the same signing certificate as v0.9.19.
+
+APK SHA-256: `8535e55d9e9e36210a5b864da51aeeac67eeb699fe6c9304cad5ffbd8f92d29d`.
 
 ## Previous releases
 
