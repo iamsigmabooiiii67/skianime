@@ -22,7 +22,9 @@ private const val APP = "com.skianime.app"
 
 private fun MacrobenchmarkScope.launch() {
     device.executeShellCommand("pm grant $APP android.permission.POST_NOTIFICATIONS")
-    startActivityAndWait(Intent().setComponent(ComponentName(APP, "$APP.MainActivity")))
+    startActivityAndWait(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        .setComponent(ComponentName(APP, "$APP.MainActivity"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
 }
 
 private fun MacrobenchmarkScope.settings() {
