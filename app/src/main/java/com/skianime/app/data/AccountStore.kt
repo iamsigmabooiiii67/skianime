@@ -84,6 +84,18 @@ class AccountStore(context: Context, private val vault: AccountVault = AccountVa
     }
 
     @Synchronized
+    internal fun saveAllIfCurrent(expected: Map<TrackService, Long>, sessions: Map<TrackService, AccountSession>): Boolean {
+        if (sessions.isEmpty() || sessions.keys.any { expected[it] != versions[it] }) return false
+        val updated = _sessions.value + sessions
+        val login = pending?.takeUnless { it.service in sessions }
+        persist(updated, login)
+        pending = login
+        sessions.keys.forEach { versions[it] = versions.getValue(it) + 1 }
+        publish(updated)
+        return true
+    }
+
+    @Synchronized
     internal fun renewIfCurrent(version: Long, previousToken: String, renewed: AccountSession): Boolean {
         if (versions.getValue(TrackService.MAL) != version || session(TrackService.MAL)?.accessToken != previousToken) return false
         val updated = _sessions.value + (TrackService.MAL to renewed)

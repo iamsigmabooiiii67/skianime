@@ -1,0 +1,41 @@
+[Unit]
+Description=Skianime public anime-source resolver and media relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=skianime-source
+Group=skianime-source
+WorkingDirectory=/srv/skianime-source
+Environment=NODE_ENV=production
+Environment=NODE_OPTIONS=--max-old-space-size=256
+EnvironmentFile=/etc/skianime-source.env
+ExecStart=/opt/node22/bin/node /srv/skianime-source/src/server.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+KillSignal=SIGTERM
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+MemoryMax=384M
+MemorySwapMax=0
+TasksMax=64
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

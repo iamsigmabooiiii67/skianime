@@ -127,6 +127,7 @@ internal fun AccountsSection(container: AppContainer) {
         TextButton(onClick = { container.watchSync.syncNow() }, enabled = syncEnabled && sessions.isNotEmpty()) {
             Text("Sync now")
         }
+        AccountPairing(container)
         TextButton(onClick = { manual = !manual }) {
             Text(if (manual) "Hide manual token entry" else "Manual token entry / TV help")
         }

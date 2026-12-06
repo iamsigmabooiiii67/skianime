@@ -107,6 +107,24 @@ class AccountOAuth(
         }
     }
 
+    internal suspend fun importPairedSessions(sessions: Map<TrackService, AccountSession>, versions: Map<TrackService, Long>) =
+        withContext(Dispatchers.IO) {
+            val verified = sessions.mapValues { (service, supplied) ->
+                validAccessToken(supplied.accessToken)
+                var session = supplied
+                if (session.expiresAt > 0 && session.expiresAt <= now()) {
+                    if (service != TrackService.MAL || session.refreshToken.isBlank()) throw IOException("A shared session expired. Reconnect on your phone.")
+                    session = malTokens.refresh(validAccessToken(session.refreshToken))
+                }
+                val name = when (service) {
+                    TrackService.ANILIST -> anilist.viewerName(session.accessToken)
+                    TrackService.MAL -> mal.viewerName(session.accessToken)
+                }
+                session.copy(userName = name)
+            }
+            if (!accounts.saveAllIfCurrent(versions, verified)) throw IOException("Accounts changed during pairing. Create a new code.")
+        }
+
     private suspend fun saveVerified(service: TrackService, version: Long, session: AccountSession) = withContext(Dispatchers.IO) {
         val name = when (service) {
             TrackService.ANILIST -> anilist.viewerName(session.accessToken)

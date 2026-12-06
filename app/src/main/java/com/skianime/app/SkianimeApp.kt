@@ -28,6 +28,7 @@ import com.skianime.app.data.PlaybackCache
 import com.skianime.app.data.MalApi
 import com.skianime.app.data.MalTokenClient
 import com.skianime.app.data.AccountOAuth
+import com.skianime.app.data.PairingApi
 import com.skianime.app.data.NewEpisodeWorker
 import com.skianime.app.data.OneTwoThreeAnimeProvider
 import com.skianime.app.data.SettingsStore
@@ -113,6 +114,7 @@ class AppContainer(private val context: Context) {
     private val mal = MalApi(client, settings, malTokens)
     val watchSync = WatchSync(context, settings, anilist, mal)
     val accounts = AccountOAuth(settings.accounts, anilist, mal, malTokens)
+    internal val pairing = PairingApi(client)
     private val anizone = AniZoneProvider(sourceClient)
     private val anihq = AniHqProvider(sourceClient)
     private val anilight = AniLightProvider(sourceClient)

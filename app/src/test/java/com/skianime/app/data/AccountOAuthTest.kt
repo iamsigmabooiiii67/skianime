@@ -58,6 +58,37 @@ class AccountOAuthTest {
     }
 
     @Test
+    fun pairedSessionPreservesRefreshAndExpiryAndCannotUndoDisconnect() = runBlocking {
+        val version = accounts.snapshot(TrackService.MAL).version
+        val session = AccountSession("paired-access", "paired-refresh", now + 50_000)
+        server.enqueue(MockResponse().setBody("{\"name\":\"paired-user\"}"))
+        oauth.importPairedSessions(mapOf(TrackService.MAL to session), mapOf(TrackService.MAL to version))
+        assertEquals(session.copy(userName = "paired-user"), accounts.session(TrackService.MAL))
+        val beforeDisconnect = accounts.snapshot(TrackService.MAL).version
+        oauth.disconnect(TrackService.MAL)
+        server.enqueue(MockResponse().setBody("{\"name\":\"paired-user\"}"))
+        assertTrue(runCatching {
+            oauth.importPairedSessions(mapOf(TrackService.MAL to session), mapOf(TrackService.MAL to beforeDisconnect))
+        }.isFailure)
+        assertNull(accounts.session(TrackService.MAL))
+    }
+
+    @Test
+    fun invalidPairedAccountCannotPartiallyReplaceOtherAccounts() = runBlocking {
+        accounts.save(TrackService.ANILIST, AccountSession("original"))
+        val versions = TrackService.entries.associateWith { accounts.snapshot(it).version }
+        server.enqueue(MockResponse().setBody("{\"data\":{\"Viewer\":{\"name\":\"alice\"}}}"))
+        server.enqueue(MockResponse().setResponseCode(401))
+        assertTrue(runCatching {
+            oauth.importPairedSessions(linkedMapOf(
+                TrackService.ANILIST to AccountSession("new-anilist"), TrackService.MAL to AccountSession("invalid-mal")
+            ), versions)
+        }.isFailure)
+        assertEquals("original", accounts.session(TrackService.ANILIST)?.accessToken)
+        assertNull(accounts.session(TrackService.MAL))
+    }
+
+    @Test
     fun createsFreshStateAndPkceWithoutClientSecrets() {
         val first = oauth.authorizationUrl(TrackService.MAL).toHttpUrl()
         val second = oauth.authorizationUrl(TrackService.MAL).toHttpUrl()

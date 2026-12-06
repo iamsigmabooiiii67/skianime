@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SubtitlePreferencesTest {
-    private val english = Subtitle("https://example/en.vtt", "English", "en-US")
+    private val english = Subtitle("https://example/en.vtt", "English", "en-US", isDefault = false)
     private val spanish = Subtitle("https://example/es.vtt", "Spanish", "es", isDefault = true)
 
     @Test fun languageSurvivesTrackOrderChanges() {

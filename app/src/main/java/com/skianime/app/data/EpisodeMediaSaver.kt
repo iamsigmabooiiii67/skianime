@@ -33,6 +33,7 @@ internal class EpisodeMediaSaver(
     private val resources = mutableMapOf<String, String>()
     private val playlistIdentities = mutableMapOf<String, String>()
     private var resourceScope = ""
+    private val files by lazy { folder.listFiles().associateBy { it.name }.toMutableMap() }
 
     suspend fun save(source: EpisodeSources, quality: String): EpisodeSources {
         val localUrl = when (source.kind) {
@@ -215,10 +216,13 @@ internal class EpisodeMediaSaver(
         val upstream = http.originalUrl(url)
         val key = "$resourceScope|$upstream|${range?.offset}|${range?.length}"
         resources[key]?.let { return it }
+        val filename = if (resourceScope.isEmpty()) name else "part-" +
+            MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }.take(24) +
+            "." + name.substringAfterLast('.')
         val saved = checkpoint?.get(key)
         val target = saved?.uri?.let { downloadDirectory(context, it) }?.takeIf { it.exists() }
-            ?: folder.findFile(name)
-            ?: folder.createFile(mime, name) ?: error("Could not create download file")
+            ?: files[filename]
+            ?: folder.createFile(mime, filename)?.also { files[filename] = it } ?: error("Could not create download file")
         if (saved?.complete == true && target.length() == saved.bytes && saved.bytes > 0) {
             bytes += saved.bytes
             resources[key] = target.uri.toString()
@@ -258,7 +262,7 @@ internal class EpisodeMediaSaver(
     }
 
     private fun textFile(name: String, text: String, mime: String = "application/vnd.apple.mpegurl"): String {
-        val target = folder.findFile(name) ?: folder.createFile(mime, name) ?: error("Could not save playlist or subtitles")
+        val target = files[name] ?: folder.createFile(mime, name)?.also { files[name] = it } ?: error("Could not save playlist or subtitles")
         val output = context.contentResolver.openOutputStream(target.uri, "wt") ?: error("Could not open download file")
         output.bufferedWriter().use { it.write(text) }
         return target.uri.toString()
