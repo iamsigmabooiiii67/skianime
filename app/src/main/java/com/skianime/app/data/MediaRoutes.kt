@@ -52,7 +52,8 @@ class MediaRoutes(client: OkHttpClient) {
             sourceResult(3_000) {
                 val request = Request.Builder().url(mediaRelayUrl(source.url, source.pageUrl, relay))
                     .header("Referer", source.pageUrl)
-                    .header("User-Agent", if (relay.isBlank()) "Mozilla/5.0" else SOURCE_PROXY_USER_AGENT)
+                    .header("User-Agent", if (relay.isBlank()) "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36" else SOURCE_PROXY_USER_AGENT)
                     .header("Range", "bytes=0-1023")
                 source.pageUrl.toHttpUrlOrNull()?.let { request.header("Origin", "${it.scheme}://${it.host}") }
                 if (relay.isNotBlank() && token.isNotBlank()) request.header("Authorization", "Bearer $token")
@@ -69,5 +70,6 @@ class MediaRoutes(client: OkHttpClient) {
             }.getOrDefault(false)
         }
 
-    private fun key(source: EpisodeSources) = "${source.url.toHttpUrlOrNull()?.host}|${source.kind}"
+    private fun key(source: EpisodeSources) = "${source.provider}|${source.audio}|${source.pageUrl.toHttpUrlOrNull()?.host}|" +
+        "${source.url.toHttpUrlOrNull()?.host}|${source.kind}"
 }

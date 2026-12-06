@@ -223,7 +223,8 @@ internal class EpisodeMediaSaver(
         val target = saved?.uri?.let { downloadDirectory(context, it) }?.takeIf { it.exists() }
             ?: files[filename]
             ?: folder.createFile(mime, filename)?.also { files[filename] = it } ?: error("Could not create download file")
-        if (saved?.complete == true && target.length() == saved.bytes && saved.bytes > 0) {
+        if (saved?.complete == true && target.length() == saved.bytes && saved.bytes > 0 &&
+            http.unchanged(upstream, referer, range, saved)) {
             bytes += saved.bytes
             resources[key] = target.uri.toString()
             onProgress(percent(), bytes)

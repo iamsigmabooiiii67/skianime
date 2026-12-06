@@ -1,4 +1,49 @@
 {
-  "checkedAt": null,
-  "providers": {}
+  "checkedAt": "2026-12-06T23:11:51.877Z",
+  "providers": {
+    "anilight": {
+      "audio": [
+        "sub",
+        "dub"
+      ],
+      "checks": [
+        {
+          "audio": "sub",
+          "elapsedMs": 682,
+          "kind": "progressive",
+          "host": "media.satella.buzz",
+          "subtitles": 8
+        },
+        {
+          "audio": "dub",
+          "elapsedMs": 1005,
+          "kind": "progressive",
+          "host": "media.satella.buzz",
+          "subtitles": 8
+        }
+      ]
+    },
+    "123anime": {
+      "audio": [
+        "sub",
+        "dub"
+      ],
+      "checks": [
+        {
+          "audio": "sub",
+          "elapsedMs": 1780,
+          "kind": "hls",
+          "host": "eu-cdn1.dragonbyte.cc",
+          "subtitles": 0
+        },
+        {
+          "audio": "dub",
+          "elapsedMs": 1444,
+          "kind": "hls",
+          "host": "eu-cdn1.dragonbyte.cc",
+          "subtitles": 0
+        }
+      ]
+    }
+  }
 }

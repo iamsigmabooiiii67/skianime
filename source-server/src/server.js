@@ -185,6 +185,9 @@ export function createApp({
         sendJson(response, 429, { error: { code: "RATE_LIMITED", message: "Too many concurrent resolve requests", retryable: true } }, requestId);
         return;
       }
+      const abort = new AbortController();
+      const onClose = () => { if (!response.writableEnded) abort.abort(); };
+      response.on("close", onClose);
       try {
         let body;
         try {
@@ -194,12 +197,13 @@ export function createApp({
           throw new AppError("INVALID_INPUT", "Invalid JSON request body", 400, false);
         }
         const input = validateResolveRequest(body, providers);
-        const result = await resolver.resolve(input, requestId);
+        const result = await resolver.resolve(input, requestId, abort.signal);
         sendJson(response, 200, result, requestId);
       } catch (error) {
         const safe = errorResponse(error);
-        sendJson(response, safe.status, safe.body, requestId);
+        if (!response.destroyed) sendJson(response, safe.status, safe.body, requestId);
       } finally {
+        response.off("close", onClose);
         resolveLimit.leave();
       }
       return;

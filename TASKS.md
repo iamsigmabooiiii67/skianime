@@ -1,5 +1,22 @@
 # Current work
 
+## v0.9.23 upgrade
+
+- [x] Publish v0.9.22 startup, provider-health, route-selection and bounded-cache fixes; verify its APK and unchanged signer.
+- [x] Implement checkpointed downloads, pause/resume/retry, episode ranges, network constraints and global concurrency.
+- [x] Add shared subtitle size/background/timing and language/off preferences, TV episode focus restoration and phone PiP controls.
+- [x] Add encrypted, approved phone pairing with validated full-session import and atomic account-version checks.
+- [x] Stage and deploy the API with verified Sub/Dub providers; verify encrypted transfer through the public hostname.
+- [x] Pass 113 Android regression tests and 40 server tests before release optimization.
+- [ ] Pass the expanded interruption/range/route regression suite after final hardening.
+- [ ] Generate and package the app Baseline Profile, enable R8/resource shrinking, and record Actions emulator measurements.
+- [ ] Publish v0.9.23 through the full Actions gates and compare the published APK with its artifact and prior signer.
+- [ ] Confirm smoothness, PiP, TV focus and downloads on the user's physical devices.
+
+v0.9.22 was published through Actions run `47712006654`. Published APK SHA-256: `89dfd63ad95ddb7a53c7a82edbb110f2f9e74534138e7f1ae6f2c8c97169ad28`; it matches the CI artifact and keeps the v0.9.21 signing certificate.
+
+Before optimization, Actions run `47714074766` passed all 113 Android tests and built the branch APK. The production API was staged and tested before restart. Its verified catalogue now advertises AniLight and 123Anime for Sub and Dub. Public live Boruto episode 92 resolution took 252–1,688 ms in the subsequent sample; ffprobe found 720p H.264 video and AAC audio through a working route for all four combinations. These network samples do not establish device playback smoothness.
+
 ## v0.9.21
 
 - [x] Reproduce Boruto episode 92 failures and distinguish server lookup errors from built-in provider issues.

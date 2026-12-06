@@ -65,6 +65,29 @@ const resolveBody = {
   excludeProviderIds: [],
 };
 
+test("disconnecting a resolve client aborts the provider socket", { timeout: 2_000 }, async (t) => {
+  let reached;
+  let stopped;
+  const started = new Promise((resolve) => { reached = resolve; });
+  const cancelled = new Promise((resolve) => { stopped = resolve; });
+  const provider = { ...fakeProvider(), resolve: async (_, { signal }) => {
+    reached();
+    return new Promise((_, reject) => {
+      signal.addEventListener("abort", () => { stopped(true); reject(new Error("cancelled")); }, { once: true });
+    });
+  } };
+  const { server, base } = await start({ providers: new Map([[provider.id, provider]]) });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const abort = new AbortController();
+  const pending = fetch(`${base}/api/v1/resolve`, { method: "POST", signal: abort.signal,
+    headers: { "User-Agent": APP_USER_AGENT, Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(resolveBody) }).catch(() => {});
+  await started;
+  abort.abort();
+  assert.equal(await cancelled, true);
+  await pending;
+});
+
 test("health is public and provider/resolve/proxy routes require bearer authentication", async (t) => {
   const { server, base } = await start();
   t.after(() => { server.closeAllConnections(); server.close(); });

@@ -7,6 +7,7 @@ import { probeDirectMedia } from "../src/media.js";
 const status = { anizone: { audio: ["sub"] }, anilight: { audio: ["sub", "dub"] }, "123anime": { audio: ["sub", "dub"] } };
 const providers = createProviders({ providerStatus: status });
 const config = loadConfig();
+config.providerHosts = new Set([...providers.values()].flatMap((provider) => [...provider.siteHosts]));
 const resolver = createResolver({ config, providers });
 const result = { checkedAt: new Date().toISOString(), providers: {} };
 for (const [providerId, candidate] of Object.entries(status)) {

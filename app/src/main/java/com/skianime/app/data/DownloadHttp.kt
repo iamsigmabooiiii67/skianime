@@ -157,6 +157,23 @@ internal class DownloadHttp(
         }
     }
 
+    suspend fun unchanged(url: String, referer: String, range: DownloadRange?, previous: SavedResource): Boolean {
+        val validator = previous.validator ?: return false
+        return try {
+            read(url, referer, DownloadRange(range?.offset ?: 0L, 1), ifRange = validator) { response ->
+                val match = response.header("Content-Range")?.let { CONTENT_RANGE.matchEntire(it) }
+                val actualValidator = if (previous.etag?.startsWith("W/") == false) response.header("ETag") else response.header("Last-Modified")
+                response.code == 206 && actualValidator == validator && match != null &&
+                    match.groupValues[1].toLongOrNull() == (range?.offset ?: 0L) &&
+                    match.groupValues[2] == match.groupValues[1] &&
+                    (range != null || match.groupValues[3].toLongOrNull() == previous.bytes)
+            }
+        } catch (_: IOException) {
+            currentCoroutineContext().ensureActive()
+            false
+        }
+    }
+
     private suspend fun <T> read(
         url: String,
         referer: String,

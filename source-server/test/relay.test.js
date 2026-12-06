@@ -84,6 +84,18 @@ test("passes byte ranges and preserves media headers", async () => {
   assert.equal(result.isPlaylist, false);
 });
 
+test("preserves unsatisfiable ranges so downloads can restart a changed resource", async () => {
+  const result = await fetchRelayResource({
+    url: "https://media.example/video.mp4", referer: "https://provider.example/watch/1",
+    range: "bytes=1000-", config, providers: new Map(), resolveDns: false,
+    fetchImpl: async () => new Response("range unavailable", { status: 416,
+      headers: { "content-range": "bytes */100", etag: "changed", "content-type": "text/html" } })
+  });
+  assert.equal(result.response.status, 416);
+  assert.equal(result.response.headers.get("content-range"), "bytes */100");
+  assert.equal(result.response.body, null);
+});
+
 test("validates every redirect target", async () => {
   const fetchImpl = async () => new Response(null, { status: 302, headers: { location: "https://evil.example/video.mp4" } });
   await assert.rejects(() => fetchRelayResource({

@@ -113,7 +113,8 @@ class SourceProxyApi(
                 ),
                 episode = episode,
                 audio = audio.name.lowercase(),
-                quality = quality?.takeUnless { it.equals("auto", ignoreCase = true) },
+                quality = (if (providerId == "anilight" && quality == null) "720p" else quality)
+                    ?.takeUnless { it.equals("auto", ignoreCase = true) },
                 providerId = providerId,
                 excludeProviderIds = excludeProviderIds.toList()
             )

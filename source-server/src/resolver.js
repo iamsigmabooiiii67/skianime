@@ -108,14 +108,18 @@ export function createResolver({ config, providers, logger = () => {}, resolveDn
     }
   }
 
-  async function resolve(input, requestId = "-") {
+  async function resolve(input, requestId = "-", parentSignal) {
     const outer = new AbortController();
+    const onAbort = () => outer.abort(parentSignal.reason);
+    if (parentSignal?.aborted) onAbort();
+    else parentSignal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => outer.abort(new Error("overall resolve deadline")), config.resolveDeadlineMs);
     const candidates = input.providerId
       ? [providers.get(input.providerId)]
       : [...providers.values()].filter((provider) => provider.implemented !== false && provider.enabled !== false && (!provider.verifiedAudio || provider.verifiedAudio.includes(input.audio)) && !input.excludeProviderIds.includes(provider.id));
     if (!candidates.length) {
       clearTimeout(timer);
+      parentSignal?.removeEventListener("abort", onAbort);
       throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
     }
     let lastError;
@@ -142,6 +146,7 @@ export function createResolver({ config, providers, logger = () => {}, resolveDn
       }
     } finally {
       clearTimeout(timer);
+      parentSignal?.removeEventListener("abort", onAbort);
       outer.abort(new Error("resolve complete"));
     }
     if (lastError instanceof AppError && input.providerId) throw lastError;

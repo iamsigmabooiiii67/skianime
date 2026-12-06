@@ -117,6 +117,15 @@ export async function fetchRelayResource({
     resolveDns,
   });
   let response = upstreamResult.response;
+  if (response.status === 416) {
+    await response.body?.cancel?.().catch(() => {});
+    const headers = new Headers();
+    for (const name of ["content-range", "etag", "last-modified"]) {
+      const value = response.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    return { response: new Response(null, { status: 416, headers }), url: upstreamResult.url, isPlaylist: false };
+  }
   if (!response.ok && response.status !== 206) {
     await response.body?.cancel?.().catch(() => {});
     throw new AppError("UPSTREAM_UNAVAILABLE", "The media provider is unavailable", 502, true);

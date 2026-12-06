@@ -23,7 +23,7 @@ MAX_MEDIA_BYTES=21474836480
 # CORS_ORIGIN=https://app.example
 ```
 
-Install the unit from `deploy/skianime-source.service`. It runs Node as the non-root `skianime-source` user, has no Linux capabilities, writes no runtime files, and listens on all IPv4 interfaces. Check before starting:
+Install the unit from `deploy/skianime-source.service`. It runs Node as the non-root `skianime-source` user, has no Linux capabilities, writes no runtime files, and listens on loopback. Check before starting:
 
 ```sh
 node --version  # use Node 22+
@@ -75,3 +75,11 @@ val playbackUrl = Uri.parse("https://api.banime.top/api/proxy")
 Configure the player's HTTP data source with the same `User-Agent` as a default request property so it is included on every HLS playlist, segment, key, map, and subtitle request. Map `hls` to `PlaybackKind.HLS`, `progressive` to `PlaybackKind.PROGRESSIVE`, and map `provider.id`, `stream.url`, `pageUrl`, `qualities`, `audio`, and `subtitles` to the corresponding playback fields. Set the media-origin HTTP `Referer` server-side; never let the application construct arbitrary upstream headers.
 
 Request/response shapes, status codes, and supported audio modes remain the API contract in `README.md`.
+
+## Updates and verification
+
+Stage the source in a separate directory and run `npm test`. Load the service's existing environment without printing it, then run `node scripts/probe-providers.mjs --write` from the staged directory. This checks Boruto episode 92 and only enables audio modes with validated media. Review the resulting provider-status file before copying the staged source into place. Never restart with an empty or stale provider registry.
+
+Keep a private backup of the previous service directory. Application updates use `systemctl restart skianime-source.service`; they do not require reloading Caddy or systemd. Wait for the service's loopback health endpoint before checking the public endpoint. Check `/api/v1/providers` through the public hostname, then run `node scripts/verify-pairing.mjs`. The pairing script uses synthetic data and checks approval, device roles, encrypted one-time transfer, and replay rejection. `node scripts/verify-streams.mjs` additionally uses ffprobe to check H.264/AAC media through direct and relay routes. Reports contain codecs and timing, never media URLs or account credentials.
+
+The deployed verification enabled AniLight and 123Anime in Sub and Dub. AniZone was blocked from the production host and remains disabled server-side; the Android app retains its built-in adapter. Direct AniZone checks from a different connection still passed. The media allowlist includes the exact reviewed `seiryuu.vid-cdn.xyz` host so client-discovered media can use optional relay routing.

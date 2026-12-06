@@ -33,6 +33,7 @@ const defaultMediaHosts = [
   "cdn.animeonsen.xyz",
   "api.anilight.live",
   "media.satella.buzz",
+  "seiryuu.vid-cdn.xyz",
   "fetch.nexabloom.top",
   "hls.krussdomi.com",
   "anv.to",

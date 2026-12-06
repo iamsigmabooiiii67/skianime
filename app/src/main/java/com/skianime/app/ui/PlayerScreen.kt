@@ -93,12 +93,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.hls.HlsMediaSource
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.CaptionStyleCompat
 import com.skianime.app.data.preferredSubtitle
@@ -374,7 +369,8 @@ fun PlayerScreen(
                             anime?.let { container.watchSync.record(it) }
                         },
                         onReduceQuality = {
-                            if (current.kind == PlaybackKind.PROGRESSIVE && current.provider == "AniLight" && streamQuality != "480p") {
+                            if (current.kind == PlaybackKind.PROGRESSIVE &&
+                                current.provider in setOf("AniLight", "proxy:anilight") && streamQuality != "480p") {
                                 streamQuality = "480p"
                             }
                         },

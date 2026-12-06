@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,6 +64,30 @@ class DownloadHttpTest {
         server.enqueue(MockResponse().setResponseCode(206).setHeader("ETag", "\"v1\"")
             .setHeader("Content-Range", "bytes 0-2/6").setBody("bad"))
         assertTrue(runCatching { copy(SavedResource("file:test", 3, 6, "\"v1\""), 3) }.exceptionOrNull() is DownloadEntityChanged)
+    }
+
+    @Test fun interruptedBodyContinuesFromBytesActuallySaved() = runBlocking {
+        val content = "0123456789".repeat(8_000)
+        server.enqueue(MockResponse().setHeader("ETag", "\"same\"").setBody(content)
+            .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        assertTrue(runCatching { copy(null, 0) }.isFailure)
+        val saved = out.size()
+        assertTrue(saved in 1 until content.length)
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("ETag", "\"same\"")
+            .setHeader("Content-Range", "bytes $saved-${content.length - 1}/${content.length}")
+            .setBody(content.substring(saved)))
+        copy(SavedResource("file:test", saved.toLong(), content.length.toLong(), "\"same\""), saved.toLong())
+        assertEquals(content, out.toString("UTF-8"))
+    }
+
+    @Test fun completedResourceNeedsMatchingIdentityBeforeReuse() = runBlocking {
+        val prior = SavedResource("file:test", 8, 8, "\"old\"", complete = true)
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("ETag", "\"new\"")
+            .setHeader("Content-Range", "bytes 0-0/8").setBody("n"))
+        assertFalse(http.unchanged(server.url("/video.mp4").toString(), "", null, prior))
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("ETag", "\"old\"")
+            .setHeader("Content-Range", "bytes 0-0/8").setBody("o"))
+        assertTrue(http.unchanged(server.url("/video.mp4").toString(), "", null, prior))
     }
 
     private suspend fun copy(previous: SavedResource?, size: Long): Long = http.copyResumable(

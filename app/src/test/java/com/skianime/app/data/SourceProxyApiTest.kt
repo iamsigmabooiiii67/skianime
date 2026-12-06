@@ -129,6 +129,17 @@ class SourceProxyApiTest {
     }
 
     @Test
+    fun conservativeAniLightPlaybackDoesNotChangeExplicitAutomaticDownloads() = runBlocking {
+        for ((quality, expected) in listOf(null to "720p", "auto" to null, "480p" to "480p")) {
+            server.enqueue(MockResponse().setBody(streamResponse().replace("\"anizone\"", "\"anilight\"")))
+            api.sources(anime, 1, AudioPreference.SUB, quality, "anilight")
+            val payload = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+            if (expected == null) assertEquals(JsonNull, payload["quality"])
+            else assertEquals(expected, payload.getValue("quality").jsonPrimitive.content)
+        }
+    }
+
+    @Test
     fun sendsSecondEpisodeForBothAudioChoices() = runBlocking {
         for (audio in AudioPreference.entries) {
             val url = "https://media.example/${audio.name.lowercase()}-2.m3u8"

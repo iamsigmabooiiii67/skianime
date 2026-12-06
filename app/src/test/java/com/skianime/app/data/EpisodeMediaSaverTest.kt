@@ -40,18 +40,21 @@ class EpisodeMediaSaverTest {
         val source = EpisodeSources(url = server.url("/video.m3u8").toString(), pageUrl = "", qualities = emptyList(),
             subtitles = emptyList(), kind = PlaybackKind.HLS, audio = AudioPreference.SUB)
         server.enqueue(MockResponse().setBody(playlist))
-        server.enqueue(MockResponse().setBody("first-segment"))
+        server.enqueue(MockResponse().setHeader("ETag", "\"first\"").setBody("first-segment"))
         server.enqueue(MockResponse().setResponseCode(503))
         assertTrue(runCatching { saver().save(source, "auto") }.isFailure)
         assertFalse(File(folder, "video.m3u8").exists())
         server.enqueue(MockResponse().setBody(playlist))
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("ETag", "\"first\"")
+            .setHeader("Content-Range", "bytes 0-0/13").setBody("f"))
         server.enqueue(MockResponse().setBody("second-segment"))
         val local = saver().save(source, "auto")
         assertEquals(PlaybackKind.HLS, local.kind)
         assertTrue(File(folder, "video.m3u8").readText().contains("#EXT-X-ENDLIST"))
-        val paths = (1..server.requestCount).map { server.takeRequest().path }
-        assertEquals(1, paths.count { it == "/one.ts" })
-        assertEquals(2, paths.count { it == "/two.ts" })
+        val requests = (1..server.requestCount).map { server.takeRequest() }
+        assertEquals(1, requests.count { it.path == "/one.ts" && it.getHeader("Range") == null })
+        assertEquals(1, requests.count { it.path == "/one.ts" && it.getHeader("Range") == "bytes=0-0" })
+        assertEquals(2, requests.count { it.path == "/two.ts" })
     }
 
     private fun saver(): EpisodeMediaSaver {

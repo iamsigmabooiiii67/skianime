@@ -251,10 +251,11 @@ export function createAniZoneAdapter({ fetchImpl = fetch } = {}) {
     async resolve(input, { signal, mediaHosts, maxRedirects = 3, validateMediaUrl }) {
       if (input.audio !== "sub") throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
       const series = await provider.resolveSeries(input, signal);
-      const episodes = await provider.fetchEpisodes(series, signal);
-      const episode = episodes.find((item) => item.number === input.episode);
-      if (!episode) throw new AppError("EPISODE_NOT_FOUND", "The episode was not found", 404, false);
+      const episode = { sourceNumber: input.episode };
       const page = await provider.fetchPage(`/anime/${encodeURIComponent(series.slug)}/${episode.sourceNumber}`, signal);
+      if (page.url.pathname !== `/anime/${encodeURIComponent(series.slug)}/${episode.sourceNumber}`) {
+        throw new AppError("EPISODE_NOT_FOUND", "The episode was not found", 404, false);
+      }
       const player = playerData(page.text);
       if (!player?.src) throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
       const playerAudio = audioKind(`${player.audio || ""} ${player.audioLanguage || ""} ${player.language || ""} ${player.server || ""}`);

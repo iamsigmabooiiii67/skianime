@@ -52,5 +52,14 @@ class MediaRoutesTest {
         assertEquals(2, direct.requestCount)
     }
 
+    @Test fun serverAndBuiltInProvidersDoNotShareRouteChoicesForTheSameCdn() = runBlocking {
+        direct.enqueue(playlist())
+        assertFalse(routes.useRelay(source.copy(provider = "AniLight"), relay.url("/proxy").toString(), ""))
+        direct.enqueue(MockResponse().setResponseCode(403))
+        relay.enqueue(playlist())
+        assertTrue(routes.useRelay(source.copy(provider = "proxy:anilight"), relay.url("/proxy").toString(), ""))
+        assertEquals(2, direct.requestCount)
+    }
+
     private fun playlist() = MockResponse().setBody("#EXTM3U\n#EXT-X-ENDLIST\n")
 }

@@ -91,6 +91,26 @@ test("AniZone rejects a master playlist whose selected audio track is explicitly
   }), (error) => error instanceof AppError && error.code === "NO_STREAM");
 });
 
+test("AniZone resolves the exact requested episode without waiting for catalogue pagination", async () => {
+  const search = readFileSync(new URL("./fixtures/anizone-search.html", import.meta.url), "utf8");
+  const player = readFileSync(new URL("./fixtures/anizone-player.html", import.meta.url), "utf8");
+  const fetched = [];
+  const adapter = createAniZoneAdapter({ fetchImpl: async (value) => {
+    const url = new URL(value);
+    fetched.push(url.pathname);
+    if (url.pathname === "/anime") return response(search);
+    if (url.pathname === "/anime/cowboy-bebop/92") return response(player);
+    if (url.pathname === "/media/master.m3u8") return response("#EXTM3U\n#EXTINF:4,\npart.ts\n#EXT-X-ENDLIST\n");
+    throw new Error("Unexpected catalogue or episode request");
+  } });
+  const hosts = new Set(["anizone.to"]);
+  const result = await adapter.resolve({ ...providerRequest, episode: 92 }, {
+    signal: new AbortController().signal, mediaHosts: hosts, validateMediaUrl: mediaValidator(hosts)
+  });
+  assert.ok(result.stream.pageUrl.endsWith("/92"));
+  assert.equal(fetched.includes("/anime/cowboy-bebop"), false);
+});
+
 function animeOnsenFixture({ stream = "https://cdn.animeonsen.xyz/video/hls/content-123/1/manifest.m3u8" } = {}) {
   const secret = "test-provider-jwt";
   const encodedSession = Buffer.from([...secret].map((character) => String.fromCharCode(character.charCodeAt(0) - 1)).join("")).toString("base64");
