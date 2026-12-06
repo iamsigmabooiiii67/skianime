@@ -94,6 +94,7 @@ class AnimeRepository(
         id?.let { sourceProxy.name(it) ?: SOURCE_NAMES[it] ?: it.removePrefix(PROXY_PROVIDER_PREFIX) } ?: ""
 
     fun invalidateSource(animeId: Int, episode: Int, audio: AudioPreference, provider: String? = null) {
+        provider?.let { settings.providerHealth.failed(it, audio) }
         sourceCache.keys.removeAll {
             it.anime == animeId && it.episode == episode && it.audio == audio &&
                 (provider == null || it.provider == provider)
@@ -111,8 +112,9 @@ class AnimeRepository(
         timeoutMs: Long = SOURCE_ATTEMPT_TIMEOUT
     ): EpisodeSources {
         val availablePreferred = preferred?.takeUnless { it in exclude }
+        val automatic = availablePreferred == null
         var serverFailure: Throwable? = null
-        if (availablePreferred == null || availablePreferred.startsWith(PROXY_PROVIDER_PREFIX)) {
+        if (availablePreferred?.startsWith(PROXY_PROVIDER_PREFIX) == true) {
             val remote = sourceResult(SOURCE_PROXY_TIMEOUT) {
                 sourceProxy.sources(
                     anime = anime,
@@ -129,10 +131,11 @@ class AnimeRepository(
         }
         val attempts = specs(audio)
             .filterNot { it.id in exclude }
-            .sortedByDescending { it.id == preferred }
+        val ordered = settings.providerHealth.order(attempts.map { it.id }, audio)
+        val ranked = attempts.sortedBy { ordered.indexOf(it.id) }
 
         var embedFallback: EpisodeSources? = null
-        val preferredSpec = attempts.firstOrNull { it.id == preferred }
+        val preferredSpec = ranked.firstOrNull { it.id == preferred }
         if (preferredSpec != null) {
             val result = sourceResult(timeoutMs) {
                 resolveForRequest(preferredSpec, anime, episode, audio, quality)
@@ -145,15 +148,25 @@ class AnimeRepository(
         }
 
         return try {
+            val builtIn = ranked.filterNot { it.id == preferredSpec?.id }.map { spec ->
+                SourceAttempt(spec.name) { resolveForRequest(spec, anime, episode, audio, quality) }
+            }
+            val remote = SourceAttempt("Source server") {
+                sourceResult(SOURCE_PROXY_TIMEOUT) {
+                    sourceProxy.sources(
+                        anime, episode, audio, quality,
+                        excludeProviderIds = exclude.filter { it.startsWith(PROXY_PROVIDER_PREFIX) }
+                            .map { it.removePrefix(PROXY_PROVIDER_PREFIX) }.toSet(),
+                        concurrency = 1
+                    )
+                }.getOrThrow()
+            }
             firstSource(
-                attempts.filterNot { it.id == preferredSpec?.id }.map { spec ->
-                    SourceAttempt(spec.name) {
-                        resolveForRequest(spec, anime, episode, audio, quality)
-                    }
-                },
+                if (automatic) listOf(remote) + builtIn else builtIn,
                 audio,
                 timeoutMs = timeoutMs,
-                allowEmbed = allowEmbed
+                allowEmbed = allowEmbed,
+                staggerMs = if (automatic) 1_200L else 0L
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -173,10 +186,23 @@ class AnimeRepository(
         audio: AudioPreference,
         quality: String?
     ): EpisodeSources {
-        if (spec.id == "AniLight" && quality != null && quality != "auto") {
-            return anilight.sources(anime, episode, audio, quality)
+        val started = System.nanoTime()
+        try {
+            val source = if (spec.id == "AniLight") {
+                anilight.sources(anime, episode, audio, quality ?: "720p")
+            } else resolveSource(spec, anime, episode, audio).getOrThrow()
+            settings.providerHealth.resolved(spec.id, audio, (System.nanoTime() - started) / 1_000_000)
+            return source
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            settings.providerHealth.failed(spec.id, audio)
+            throw failure
         }
-        return resolveSource(spec, anime, episode, audio).getOrThrow()
+    }
+
+    fun recordPlayback(provider: String?, audio: AudioPreference) {
+        provider?.let { settings.providerHealth.played(it, audio) }
     }
 
     private suspend fun resolveSource(

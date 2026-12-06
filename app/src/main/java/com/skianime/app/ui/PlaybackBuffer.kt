@@ -38,10 +38,25 @@ internal class PlaybackStallMonitor {
         }
         while (rebufferings.isNotEmpty() && now - rebufferings.first() > 60_000) rebufferings.removeFirst()
         val deadline = when {
-            relayed && renderedFrame -> 20_000L
-            relayed -> 40_000L
-            else -> 35_000L
+            relayed && renderedFrame -> 10_000L
+            relayed -> 12_000L
+            else -> 20_000L
         }
         return now - requireNotNull(stalledAt) >= deadline || (relayed && rebufferings.size >= 3)
+    }
+}
+
+internal class PlaybackQualityMonitor {
+    private val rebuffers = ArrayDeque<Long>()
+    private var reduced = false
+
+    fun buffering(now: Long): Boolean {
+        if (reduced) return false
+        while (rebuffers.isNotEmpty() && now - rebuffers.first() > 60_000L) rebuffers.removeFirst()
+        if (rebuffers.lastOrNull()?.let { now - it < 2_000L } == true) return false
+        rebuffers.addLast(now)
+        if (rebuffers.size < 2) return false
+        reduced = true
+        return true
     }
 }

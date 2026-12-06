@@ -12,6 +12,7 @@ enum class ThemeMode(val label: String) {
 }
 
 class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(context)) {
+    val providerHealth = ProviderHealth(context.applicationContext.getSharedPreferences("provider_health", Context.MODE_PRIVATE))
     private val prefs =
         context.applicationContext.getSharedPreferences("skianime_settings", Context.MODE_PRIVATE)
     private val savedRelayUrl = prefs.getString(KEY_RELAY_URL, "").orEmpty()
@@ -43,6 +44,7 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     private val _downloadFolderUri =
         MutableStateFlow(prefs.getString(KEY_DOWNLOAD_FOLDER, "").orEmpty())
     private val _searchHistory = MutableStateFlow(loadSearchHistory())
+    private val _playbackCacheMb = MutableStateFlow(prefs.getInt("playback_cache_mb", 256).coerceIn(0, 2048))
 
     val anilistToken: StateFlow<String> = accounts.anilistToken
     val malToken: StateFlow<String> = accounts.malToken
@@ -59,6 +61,13 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     val playbackRelayToken: StateFlow<String> = _playbackRelayToken.asStateFlow()
     val downloadFolderUri: StateFlow<String> = _downloadFolderUri.asStateFlow()
     val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
+    val playbackCacheMb: StateFlow<Int> = _playbackCacheMb.asStateFlow()
+
+    fun setPlaybackCacheMb(value: Int) {
+        val mb = value.coerceIn(0, 2048)
+        prefs.edit().putInt("playback_cache_mb", mb).apply()
+        _playbackCacheMb.value = mb
+    }
 
     init {
         accounts.migrateLegacy(prefs)

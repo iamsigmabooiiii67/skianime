@@ -34,7 +34,11 @@ data class ProxyProvider(
     fun supports(preference: AudioPreference): Boolean = audio.any { it.equals(preference.name, ignoreCase = true) }
 }
 
-class SourceProxyApi(private val client: OkHttpClient, baseUrl: String = SOURCE_PROXY_URL) {
+class SourceProxyApi(
+    private val client: OkHttpClient,
+    baseUrl: String = SOURCE_PROXY_URL,
+    private val health: ProviderHealth? = null
+) {
     private val base = baseUrl.toHttpUrl()
     private val json = Json {
         ignoreUnknownKeys = true
@@ -77,21 +81,26 @@ class SourceProxyApi(private val client: OkHttpClient, baseUrl: String = SOURCE_
         audio: AudioPreference,
         quality: String? = null,
         providerId: String? = null,
-        excludeProviderIds: Set<String> = emptySet()
+        excludeProviderIds: Set<String> = emptySet(),
+        concurrency: Int = 2
     ): EpisodeSources = withContext(Dispatchers.IO) {
         if (providerId == null) {
             val available = providers().filter { it.supports(audio) && it.id !in excludeProviderIds }
+            val ordered = health?.order(available.map { it.key }, audio) ?: available.map { it.key }
             return@withContext firstSource(
-                attempts = available.map { provider ->
+                attempts = available.sortedBy { ordered.indexOf(it.key) }.map { provider ->
                     SourceAttempt(provider.name) {
                         sources(anime, episode, audio, quality, provider.id, excludeProviderIds)
                     }
                 },
                 audio = audio,
                 timeoutMs = PROVIDER_TIMEOUT_MS,
-                allowEmbed = false
+                allowEmbed = false,
+                concurrency = concurrency
             )
         }
+        val started = System.nanoTime()
+        try {
         withSourceRequests {
             val payload = ResolveRequest(
                 anime = ResolveAnime(
@@ -112,7 +121,15 @@ class SourceProxyApi(private val client: OkHttpClient, baseUrl: String = SOURCE_
                 json.encodeToString(payload).toRequestBody("application/json; charset=utf-8".toMediaType())
             )
             val response = decode<ResolveResponse>(request)
-            toSources(response, audio, providerId, excludeProviderIds)
+            toSources(response, audio, providerId, excludeProviderIds).also {
+                health?.resolved(it.provider.orEmpty(), audio, (System.nanoTime() - started) / 1_000_000)
+            }
+        }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            health?.failed("$PROXY_PROVIDER_PREFIX$providerId", audio)
+            throw failure
         }
     }
 

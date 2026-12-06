@@ -7,6 +7,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
@@ -29,20 +31,24 @@ internal suspend fun <T> sourceResult(
     Result.failure(failure)
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun firstSource(
     attempts: List<SourceAttempt>,
     audio: AudioPreference,
     timeoutMs: Long = 12_000L,
     concurrency: Int = 2,
-    allowEmbed: Boolean = true
+    allowEmbed: Boolean = true,
+    staggerMs: Long = 0L
 ): EpisodeSources = supervisorScope {
     val queued = ArrayDeque(attempts)
     val pending = mutableListOf<Pair<SourceAttempt, Deferred<Result<EpisodeSources>>>>()
     val errors = mutableListOf<String>()
     var embed: EpisodeSources? = null
+    var parallel = staggerMs <= 0L
 
     fun fillSlots() {
-        while (pending.size < concurrency.coerceAtLeast(1) && queued.isNotEmpty()) {
+        val limit = if (parallel) concurrency.coerceAtLeast(1) else 1
+        while (pending.size < limit && queued.isNotEmpty()) {
             val attempt = queued.removeFirst()
             pending += attempt to async { sourceResult(timeoutMs, attempt.call) }
         }
@@ -51,9 +57,16 @@ internal suspend fun firstSource(
     fillSlots()
     try {
         while (pending.isNotEmpty()) {
-            val (attempt, result) = select<Pair<SourceAttempt, Result<EpisodeSources>>> {
+            val completed = select<Pair<SourceAttempt, Result<EpisodeSources>>?> {
                 pending.forEach { (candidate, task) -> task.onAwait { candidate to it } }
+                if (!parallel && queued.isNotEmpty()) onTimeout(staggerMs) { null }
             }
+            parallel = true
+            if (completed == null) {
+                fillSlots()
+                continue
+            }
+            val (attempt, result) = completed
             pending.removeAll { it.first == attempt }
             val source = result.getOrNull()
             if (source == null) {

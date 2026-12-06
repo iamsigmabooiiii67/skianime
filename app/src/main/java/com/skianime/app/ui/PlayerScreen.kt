@@ -174,7 +174,9 @@ fun PlayerScreen(
     val relayUrl by container.settings.playbackRelayUrl.collectAsStateWithLifecycle()
     val relayToken by container.settings.playbackRelayToken.collectAsStateWithLifecycle()
     var relayBypassed by remember(animeId, episode, audioPreference) { mutableStateOf(false) }
+    var routeRetried by remember(animeId, episode, audioPreference) { mutableStateOf(false) }
     var loadAttempt by remember(animeId, episode, audioPreference) { mutableIntStateOf(0) }
+    var streamQuality by remember(animeId, episode, audioPreference) { mutableStateOf<String?>(null) }
     var failedProviders by remember(animeId, episode, audioPreference) {
         mutableStateOf(emptySet<String>())
     }
@@ -214,7 +216,7 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(anime, episode, audioPreference, loadAttempt, preferredProvider) {
+    LaunchedEffect(anime, episode, audioPreference, loadAttempt, preferredProvider, streamQuality) {
         val media = anime ?: return@LaunchedEffect
         loading = true
         error = null
@@ -227,11 +229,13 @@ fun PlayerScreen(
                 audio = audioPreference,
                 exclude = failedProviders,
                 preferred = preferredProvider,
-                quality = if (isTv || !android.os.Process.is64Bit()) "720p" else null,
+                quality = streamQuality ?: if (isTv || !android.os.Process.is64Bit()) "720p" else null,
                 allowEmbed = !isTv,
                 timeoutMs = if (isTv) 7_000L else 12_000L
             )
             container.diagnostics.record("Stream found: ${value.provider}, ${value.kind}")
+            relayBypassed = !container.mediaRoutes.useRelay(value, relayUrl, relayToken)
+            routeRetried = false
             sources = value
             subtitleTracksKnown = false
             subtitleSelectionMade = false
@@ -371,7 +375,13 @@ fun PlayerScreen(
                         restartToken = restartToken,
                         onControlsVisible = { controlsVisible = it },
                         onStarted = {
+                            container.repo.recordPlayback(sources?.provider, audioPreference)
                             anime?.let { container.watchSync.record(it) }
+                        },
+                        onReduceQuality = {
+                            if (current.kind == PlaybackKind.PROGRESSIVE && current.provider == "AniLight" && streamQuality != "480p") {
+                                streamQuality = "480p"
+                            }
                         },
                         onProgress = { position, duration ->
                             playbackPositionMs = position
@@ -398,8 +408,10 @@ fun PlayerScreen(
                         onError = { message, position ->
                             playbackPositionMs = position
                             anime?.let { container.watch.saveProgress(it, episode, position) }
-                            if (relayUrl.isNotBlank() && !relayBypassed) {
-                                relayBypassed = true
+                            container.mediaRoutes.invalidate(sources)
+                            if (relayUrl.isNotBlank() && !routeRetried) {
+                                routeRetried = true
+                                relayBypassed = !relayBypassed
                             } else {
                                 val provider = sources?.provider
                                 container.repo.invalidateSource(animeId, episode, audioPreference, provider)
@@ -842,17 +854,21 @@ private fun VideoPlayer(
     onFinished: () -> Unit,
     onError: (String, Long) -> Unit,
     onPlaybackOptions: (() -> Unit)? = null,
+    onReduceQuality: () -> Unit = {},
     controlsLocked: Boolean = false,
     onSubtitleTracksChanged: (List<Subtitle>, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val appContainer = remember(context) { (context.applicationContext as com.skianime.app.SkianimeApp).container }
+    val cacheLease = remember { appContainer.playbackCache.acquire() }
     val constrainedPlayback = remember(context) {
         val isTelevision = context.isTelevision()
         val activityManager = context.getSystemService(ActivityManager::class.java)
         isTelevision || !android.os.Process.is64Bit() || activityManager?.isLowRamDevice == true
     }
     val stallMonitor = remember(sources, relayUrl, relayToken, restartToken) { PlaybackStallMonitor() }
+    val qualityMonitor = remember(sources) { PlaybackQualityMonitor() }
     var appliedRestartToken by remember { mutableIntStateOf(restartToken) }
     val exoPlayer = remember {
         val renderers = DefaultRenderersFactory(context)
@@ -865,6 +881,9 @@ private fun VideoPlayer(
             .build()
             .apply {
                 setWakeMode(C.WAKE_MODE_NETWORK)
+                trackSelectionParameters = trackSelectionParameters.buildUpon()
+                    .setMaxVideoBitrate(if (constrainedPlayback) 2_500_000 else 5_000_000)
+                    .build()
                 if (constrainedPlayback) {
                     trackSelectionParameters = trackSelectionParameters.buildUpon()
                         .setMaxVideoSize(1280, 720)
@@ -890,6 +909,8 @@ private fun VideoPlayer(
     val currentOnControlsVisible by rememberUpdatedState(onControlsVisible)
     val currentOnSubtitleTracksChanged by rememberUpdatedState(onSubtitleTracksChanged)
     val currentOnStarted by rememberUpdatedState(onStarted)
+    val currentOnReduceQuality by rememberUpdatedState(onReduceQuality)
+    val currentQuality by rememberUpdatedState(selectedVideoQualityId)
 
     DisposableEffect(Unit) {
         val listener = object : Player.Listener {
@@ -922,6 +943,12 @@ private fun VideoPlayer(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_BUFFERING && renderedFrame && currentQuality == null &&
+                    qualityMonitor.buffering(SystemClock.elapsedRealtime())) {
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                        .setMaxVideoSize(854, 480).setMaxVideoBitrate(1_200_000).build()
+                    currentOnReduceQuality()
+                }
                 if (playbackState == Player.STATE_ENDED) currentOnFinished()
             }
         }
@@ -933,6 +960,7 @@ private fun VideoPlayer(
                 currentOnProgress(exoPlayer.currentPosition, exoPlayer.duration)
             }
             exoPlayer.release()
+            cacheLease.release()
         }
     }
 
@@ -992,7 +1020,10 @@ private fun VideoPlayer(
         }
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(headers)
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
+            .setConnectTimeoutMs(6_000)
+            .setReadTimeoutMs(8_000)
+            .setAllowCrossProtocolRedirects(false)
+        val dataSourceFactory = cacheLease.factory(DefaultDataSource.Factory(context, httpDataSourceFactory))
 
         val subtitleConfigs = sources.subtitles.mapIndexed { index, subtitle ->
             MediaItem.SubtitleConfiguration.Builder(

@@ -23,6 +23,8 @@ import com.skianime.app.data.AnikotoProvider
 import com.skianime.app.data.AnimeRepository
 import com.skianime.app.data.EpisodeNotifier
 import com.skianime.app.data.DownloadStore
+import com.skianime.app.data.MediaRoutes
+import com.skianime.app.data.PlaybackCache
 import com.skianime.app.data.MalApi
 import com.skianime.app.data.MalTokenClient
 import com.skianime.app.data.AccountOAuth
@@ -87,6 +89,7 @@ class AppContainer(private val context: Context) {
     val settings = SettingsStore(context)
     val watch = WatchStore(context)
     val downloads = DownloadStore(context)
+    val playbackCache = PlaybackCache(context, settings.playbackCacheMb.value)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -102,6 +105,8 @@ class AppContainer(private val context: Context) {
         .readTimeout(20, TimeUnit.SECONDS)
         .callTimeout(30, TimeUnit.SECONDS)
         .build()
+
+    val mediaRoutes = MediaRoutes(sourceClient)
 
     private val anilist = AniListApi(client, settings)
     private val malTokens = MalTokenClient(client)
@@ -138,7 +143,7 @@ class AppContainer(private val context: Context) {
         anvProvider = anv,
         oneTwoThree = oneTwoThree,
         settings = settings,
-        sourceProxy = SourceProxyApi(sourceClient)
+        sourceProxy = SourceProxyApi(sourceClient, health = settings.providerHealth)
     )
 
     fun checkNewEpisodesNow() {

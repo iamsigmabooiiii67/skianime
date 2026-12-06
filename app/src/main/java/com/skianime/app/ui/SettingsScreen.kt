@@ -66,6 +66,8 @@ fun SettingsScreen(container: AppContainer, onOfflinePlay: (String) -> Unit = {}
     val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
     val downloadFolderUri by container.settings.downloadFolderUri.collectAsStateWithLifecycle()
     val downloads by container.downloads.entries.collectAsStateWithLifecycle()
+    val cacheMb by container.settings.playbackCacheMb.collectAsStateWithLifecycle()
+    val cacheStatus by container.playbackCache.status.collectAsStateWithLifecycle()
 
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateFile by remember { mutableStateOf<File?>(null) }
@@ -227,6 +229,25 @@ fun SettingsScreen(container: AppContainer, onOfflinePlay: (String) -> Unit = {}
             }
 
             AccountsSection(container)
+
+            SettingsSection("Playback storage") {
+                Text(cacheStatus, style = MaterialTheme.typography.bodySmall)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf(0, 128, 256, 512).forEachIndexed { index, mb ->
+                        SegmentedButton(
+                            selected = cacheMb == mb,
+                            onClick = {
+                                container.settings.setPlaybackCacheMb(mb)
+                                container.playbackCache.resize(mb)
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index, 4)
+                        ) { Text(if (mb == 0) "Off" else "$mb MB") }
+                    }
+                }
+                Text("Reuse streamed video when seeking or reopening an episode. The oldest cached video is removed at the limit.",
+                    style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { container.playbackCache.clear() }) { Text("Clear playback cache") }
+            }
 
             SettingsSection("Downloads") {
                 Text(

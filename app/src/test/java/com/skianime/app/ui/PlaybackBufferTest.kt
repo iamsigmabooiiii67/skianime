@@ -51,8 +51,8 @@ class PlaybackBufferTest {
         val monitor = PlaybackStallMonitor()
 
         assertFalse(monitor.update(0, Player.STATE_BUFFERING, true, false, true))
-        assertFalse(monitor.update(39_999, Player.STATE_BUFFERING, true, false, true))
-        assertTrue(monitor.update(40_000, Player.STATE_BUFFERING, true, false, true))
+        assertFalse(monitor.update(11_999, Player.STATE_BUFFERING, true, false, true))
+        assertTrue(monitor.update(12_000, Player.STATE_BUFFERING, true, false, true))
     }
 
     @Test
@@ -61,8 +61,8 @@ class PlaybackBufferTest {
 
         assertFalse(monitor.update(0, Player.STATE_READY, true, true, true))
         assertFalse(monitor.update(1_000, Player.STATE_BUFFERING, true, true, true))
-        assertFalse(monitor.update(20_999, Player.STATE_BUFFERING, true, true, true))
-        assertTrue(monitor.update(21_000, Player.STATE_BUFFERING, true, true, true))
+        assertFalse(monitor.update(10_999, Player.STATE_BUFFERING, true, true, true))
+        assertTrue(monitor.update(11_000, Player.STATE_BUFFERING, true, true, true))
     }
 
     @Test
@@ -98,8 +98,8 @@ class PlaybackBufferTest {
         assertFalse(monitor.update(0, Player.STATE_BUFFERING, true, true, false))
         assertFalse(monitor.update(34_000, Player.STATE_BUFFERING, false, true, false))
         assertFalse(monitor.update(80_000, Player.STATE_BUFFERING, true, true, false))
-        assertFalse(monitor.update(114_999, Player.STATE_BUFFERING, true, true, false))
-        assertTrue(monitor.update(115_000, Player.STATE_BUFFERING, true, true, false))
+        assertFalse(monitor.update(99_999, Player.STATE_BUFFERING, true, true, false))
+        assertTrue(monitor.update(100_000, Player.STATE_BUFFERING, true, true, false))
         assertFalse(monitor.update(116_000, Player.STATE_ENDED, true, true, false))
     }
 
@@ -108,7 +108,16 @@ class PlaybackBufferTest {
         val monitor = PlaybackStallMonitor()
 
         assertFalse(monitor.update(0, Player.STATE_READY, true, false, false))
-        assertTrue(monitor.update(35_000, Player.STATE_READY, true, false, false))
+        assertTrue(monitor.update(20_000, Player.STATE_READY, true, false, false))
+    }
+
+    @Test
+    fun repeatedRebufferingLowersAutomaticQualityOnlyOnce() {
+        val monitor = PlaybackQualityMonitor()
+        assertFalse(monitor.buffering(0))
+        assertFalse(monitor.buffering(500))
+        assertTrue(monitor.buffering(5_000))
+        assertFalse(monitor.buffering(10_000))
     }
 
     private fun parameters(bufferMs: Long, rebuffering: Boolean = false) = LoadControl.Parameters(
