@@ -8,8 +8,8 @@
 - [x] Add encrypted, approved phone pairing with validated full-session import and atomic account-version checks.
 - [x] Stage and deploy the API with verified Sub/Dub providers; verify encrypted transfer through the public hostname.
 - [x] Pass 113 Android regression tests and 40 server tests before release optimization.
-- [ ] Pass the expanded interruption/range/route regression suite after final hardening.
-- [ ] Generate and package the app Baseline Profile, enable R8/resource shrinking, and record Actions emulator measurements.
+- [x] Pass the expanded interruption/range/route regression suite after final hardening (117 Android tests and 43 backend tests in Actions `47716036247`).
+- [x] Generate and package the app Baseline Profile, enable R8/resource shrinking, and record Actions emulator measurements (run `47716630887`).
 - [ ] Publish v0.9.23 through the full Actions gates and compare the published APK with its artifact and prior signer.
 - [ ] Confirm smoothness, PiP, TV focus and downloads on the user's physical devices.
 

@@ -24,14 +24,20 @@ Network failures shall preserve resumable state and retry with backoff. Changed 
 ## Delivery
 
 - [x] Source scheduler and provider health tests (98 tests passed in Actions 47711415371 and release run 47712006654)
-- [ ] Checkpointed downloads, batch UI, constraints and concurrency tests
+- [x] Checkpointed downloads, batch UI, constraints and concurrency tests
 - [x] Disk cache and storage controls (v0.9.22)
-- [ ] Subtitle controls and TV focus restoration
-- [ ] Pairing backend, app flow, deployment and live verification
-- [ ] PiP and media controls
-- [ ] R8, generated Baseline Profile and measured Actions checks
+- [x] Subtitle controls and TV focus restoration implemented; physical-device confirmation pending
+- [x] Pairing backend, app flow, deployment and live verification
+- [x] PiP and media controls implemented; physical-device confirmation pending
+- [x] R8, generated Baseline Profile and measured Actions checks (run `47716630887`)
 - [ ] Full regression suite and verified Actions release
 
 Physical TV/ARMv7 playback and performance still require device confirmation.
+
+Actions run `47716036247` passed all 117 Android tests with no failures or skips, plus 43 backend tests. Coverage includes interrupted MP4 continuation, changed media identities, HLS checkpoint reuse, separate provider route choices, subtitle preferences, account import races and pairing cryptography. The deployed backend passed the same 43 tests before restart, followed by a successful public pairing check.
+
+The final deployment comparison matched all 35 JavaScript source, script and test files to the repository. The service was active with zero restarts. Fresh Boruto episode 92 checks resolved AniLight Sub/Dub in 206–686 ms and 123Anime in 1,529–1,630 ms. All four combinations had working 720p H.264/AAC media through the relay; both 123Anime combinations also worked directly. AniLight's Sub and Dub recovery streams were verified at 854×480 with AAC audio, HTTP 206 byte ranges and resource validators. These are network samples, not device playback measurements.
+
+The first profile run, `47714484519`, generated app profile rules and R8 output, but the repeated scroll benchmark failed after restoring the previous Settings scroll position. Commit `18ebb25` resets the benchmark task before each launch. Replacement Actions run `47716630887` passed the full regression, profile-generation, startup/scroll measurement and APK gates. Its 3,392,917-byte APK includes compiled profile data and metadata, ARMv7 libraries, TV launch metadata and account callbacks. It is not debuggable and retains the previous signing certificate.
 
 v0.9.22 was published by Actions run 47712006654 from 22bb4fb0d33008548e31109f9d44143937646c5d. Its published APK matches the final CI artifact byte for byte: SHA-256 `89dfd63ad95ddb7a53c7a82edbb110f2f9e74534138e7f1ae6f2c8c97169ad28`. The signing certificate SHA-256 remains `0eb25f4daac4b6d7625882e7fedab303c60b4ddf23390d03358f13d9422b6e35`.

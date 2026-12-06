@@ -14,7 +14,7 @@ An Android app for finding anime, keeping a watchlist, and watching episodes.
 
 Browse the current season from AniList, search for a title, read the details, then play an episode. AniList and MyAnimeList accounts are optional and only needed for list tracking.
 
-Episode playback and downloads first resolve sources through `https://api.banime.top`. The app falls back to its built-in providers when the source server fails. Media requests use the built-in relay, with direct fallback when the relay fails. No relay configuration is required.
+Episode playback and downloads first resolve sources through `https://api.banime.top`. After 1.2 seconds, built-in providers join a slow server lookup, with at most two providers active at once. The app checks direct media and its built-in relay to choose a working route. No network configuration is required.
 
 ## Features
 
@@ -48,6 +48,11 @@ Episode playback and downloads first resolve sources through `https://api.banime
 - Navigation rail on tablets and an Android TV launcher entry with remote-friendly focus
 - Watch-data export and import, so a reinstall does not lose progress
 - A download folder option for TVs without a system file picker
+- Resumable MP4 and HLS downloads, episode batches, unmetered-only transfers and concurrency controls
+- Shared playback cache with a configurable size limit
+- Saved subtitle size, background, timing and language/off preferences for online and offline playback
+- Approved, encrypted account pairing from a signed-in phone to another device
+- Phone picture-in-picture with play/pause actions on supported devices
 
 ## Build
 
@@ -87,21 +92,25 @@ AniList requires reconnecting when its token expires. MAL renews tokens automati
 
 Manual token entry remains under "Manual token entry / TV help" for devices without a browser. These tokens are verified before replacing an existing connection. A manually entered MAL access token has no refresh token and cannot renew automatically.
 
+To use a signed-in phone with a TV, open Settings > Accounts on the receiving device and start pairing. Enter its code on the phone, compare the security numbers displayed on both devices, approve the sender on the TV, then confirm sending on the phone. Codes expire after three minutes. The devices encrypt complete account sessions before transfer, and the receiver validates every included account before saving them together. Disconnecting or starting a newer sign-in prevents an older transfer from overwriting it.
+
 Tracking uses the service you pick in the "Add to list" dialog. AniList entries use the AniList id. MAL entries use the `idMal` field returned by AniList, so the title needs a MAL mapping. Changing list status preserves the service's watched progress. Selecting Completed sends the total episode count only when it is known.
 
 ## Playback
 
-The app sends anime metadata, episode number, requested audio, quality, and excluded providers to `POST https://api.banime.top/api/v1/resolve`. Automatic quality is sent as `null`; explicit choices such as `720p` remain strings. It maps the returned direct HLS or progressive media URL, provider page, and subtitles into ExoPlayer playback or the episode downloader. Requests use `User-Agent: ski-animeapp/1.1` without a bearer token. A server lookup has an 18-second deadline, and returned audio must match the request.
+The app sends anime metadata, episode number, requested audio, quality, and excluded providers to `POST https://api.banime.top/api/v1/resolve`. Explicit automatic quality is sent as `null`; choices such as `720p` remain strings. Default AniLight playback requests 720p to reduce buffering. It maps the returned direct HLS or progressive media URL, provider page, and subtitles into ExoPlayer playback or the episode downloader. Requests use `User-Agent: ski-animeapp/1.1` without a bearer token, and returned audio must match the request.
 
 The app reads `GET /api/v1/providers` and caches the catalog for one minute. Automatic lookup tries implemented providers for the requested audio, with two concurrent requests and a seven-second deadline per provider. Every resolve request sends an explicit `providerId`; failed server providers are sent as `excludeProviderIds`. The source picker uses the same catalog and can pin one provider. New server providers appear without an app update, and source checks run at most two at a time.
 
-If the source server fails, the app tries its eight native providers with at most two active lookups. These are AniZone, AniHQ, AniLight, Anikoto, AniCrush, KickAssAnime, ANV, and 123Anime. Providers with an explicit audio mismatch are skipped. Browser-only sources are held back until direct streams have been tried and are disabled on Android TV.
+Built-in providers join automatic lookup after a 1.2-second server head start. The shared scheduler allows at most two active lookups and cancels losing requests. The eight built-in providers are AniZone, AniHQ, AniLight, Anikoto, AniCrush, KickAssAnime, ANV, and 123Anime. Ranking records resolution speed and playback success separately for Sub and Dub; repeated failures temporarily reduce a provider's priority. Manual selection still takes priority. Providers with an explicit audio mismatch are skipped. Browser-only sources are held back until direct streams have been tried and are disabled on Android TV.
 
 `AniZoneProvider` searches AniZone by title, matches the best result, reads the show page, and pulls the HLS manifest and subtitle tracks out of the player payload. `AniHqProvider` uses the WordPress AJAX search, resolves the series post and episode list, verifies the requested audio variant, and extracts direct streams from its player sources before using a WebView. Its Sub/Dub matching and host-specific extraction were informed by [Anivexa-API](https://github.com/walterwhite-69/Anivexa-API). `AniLightProvider` matches on AniList ids, verifies a source session, and resolves MP4 streams plus VTT subtitles through signed tokens. `AnikotoProvider` searches by title, walks the episode and server AJAX endpoints, then decrypts the MegaPlay payload. `AniCrushProvider` looks the title up in AniCrush's catalogue API to get its MyAnimeList id and plays it through MegaPlay. `OneTwoThreeAnimeProvider` searches the title, requests the episode info, reads the embed page, and resolves the HLS source. `MegaPlayResolver` holds the MegaPlay decoding shared by Anikoto and AniCrush. `KickAssAnimeProvider` uses the KAA JSON API for search, episode lists and its HLS manifests. `AnvProvider` posts the AniList id to ANV and reads the sub or dub variants, including their subtitle tracks.
 
 123Anime episode IDs come from the matching episode's `data-base` and `data-id` in `/ajax/film/sv`. Guessing a path such as `<slug>/1/2` returns episode 1 even when episode 2 was requested. A missing episode or failed episode list makes the provider fail so another source can be tried.
 
-Streams play through ExoPlayer. The media relay URL is built as `/api/proxy?url=<encoded stream.url>&referer=<encoded stream.pageUrl>`, preserving signed query parameters. Subtitles use the same relay and headers. If the relay fails, playback retries the original media URL directly with the provider page as `Referer`. For native fallback sources, `EmbedResolver` can extract direct HLS or MP4 from player pages; unresolved browser pages can use an in-app WebView on non-TV devices.
+Streams play through ExoPlayer. Direct media gets a 250 ms head start before a relay probe, and the first validated response chooses the route. The app remembers that choice for three minutes and tries the alternate route after a playback failure. Relay URLs use `/api/proxy?url=<encoded stream.url>&referer=<encoded stream.pageUrl>`, preserving signed query parameters. Subtitles follow the chosen route. For native fallback sources, `EmbedResolver` can extract direct HLS or MP4 from player pages; unresolved browser pages can use an in-app WebView on non-TV devices.
+
+The shared disk cache defaults to 256 MB. Settings > Playback storage can turn it off, choose 128, 256 or 512 MB, or clear it. Resizing and clearing wait until playback closes. Repeated buffering lowers automatic adaptive quality to 480p/1.2 Mbps; automatic AniLight MP4 playback reloads at 480p and retains the playback position. Manual quality choices remain available.
 
 On TV, the player takes remote focus when it opens. Left/Right seek ten seconds while the video or timeline has focus, and OK toggles play/pause. Up/Down move between the timeline and buttons. The remote's rewind/fast-forward keys also seek, and Menu opens playback options. The skip button is available during an opening or ending; the remote's Next key also skips an active segment. Intro ranges are cyan and outro ranges are purple, independent of automatic skipping.
 
@@ -111,11 +120,19 @@ The download folder chooser on TV includes an app folder and an option to browse
 
 The audio preference is stored locally and can be changed from the player or Settings. When a source only has one audio track, the player keeps it and the button still lets you ask for the other, which triggers a reload with the fallback order for that audio.
 
-If a stream returns a player error, reports no video track, or reports ready without drawing a frame, the app retries directly or resolves another provider. A stalled relay is bypassed after 10 seconds; a direct stream with no picture after 30 seconds counts as failed.
+If a stream returns a player error, reports no video track, or stalls, the app tries the alternate network route before resolving another provider. Supported phones can continue playback in picture-in-picture with play/pause actions. Closing the player or PiP releases playback resources.
+
+The subtitle menu applies size, background, timing offset and saved language/off preferences to online and downloaded episodes. Returning from playback restores the selected episode and list position on TV.
 
 Streams come from third-party sites. If their markup changes, episode resolution breaks until the provider is updated.
 
 The built-in media relay is `https://api.banime.top/api/proxy`. Requests to it send `User-Agent: ski-animeapp/1.1` and require no token. Relay controls are hidden from Settings. For a separate Cloudflare Pages relay deployment, see [`cloudflare-proxy/README.md`](cloudflare-proxy/README.md).
+
+## Downloads
+
+Choose episodes or an episode range from the detail screen, then select the folder, Sub/Dub audio and quality. Settings includes an unmetered-only option and a global limit of one to three simultaneous downloads. Entries and notifications identify the show, episode, audio and quality.
+
+Pause keeps partial files and stops that transfer. Resume or Retry continues from verified checkpoints; Cancel stops automatic work while retaining the partial files, and Remove deletes the saved episode files. An interrupted MP4 resumes only when its byte ranges and resource identity match. HLS downloads checkpoint their media resources and write local playlists after those resources complete. A changed resource restarts safely. Keep access to the selected folder so the app can resume and play the download.
 
 ## Notifications
 
