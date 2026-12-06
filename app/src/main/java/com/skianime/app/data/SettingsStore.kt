@@ -47,6 +47,13 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     private val _playbackCacheMb = MutableStateFlow(prefs.getInt("playback_cache_mb", 256).coerceIn(0, 2048))
     private val _downloadWifiOnly = MutableStateFlow(prefs.getBoolean("download_wifi_only", false))
     private val _downloadConcurrency = MutableStateFlow(prefs.getInt("download_concurrency", 1).coerceIn(1, 3))
+    private val _subtitles = MutableStateFlow(SubtitlePreferences(
+        enabled = prefs.getBoolean("subtitles_enabled", true),
+        language = prefs.getString("subtitle_language", "").orEmpty(),
+        scale = prefs.getFloat("subtitle_scale", 1f).coerceIn(0.6f, 1.8f),
+        background = prefs.getBoolean("subtitle_background", true),
+        offsetMs = prefs.getInt("subtitle_offset", 0).coerceIn(-10_000, 10_000)
+    ))
 
     val anilistToken: StateFlow<String> = accounts.anilistToken
     val malToken: StateFlow<String> = accounts.malToken
@@ -66,6 +73,16 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     val playbackCacheMb: StateFlow<Int> = _playbackCacheMb.asStateFlow()
     val downloadWifiOnly: StateFlow<Boolean> = _downloadWifiOnly.asStateFlow()
     val downloadConcurrency: StateFlow<Int> = _downloadConcurrency.asStateFlow()
+    val subtitles: StateFlow<SubtitlePreferences> = _subtitles.asStateFlow()
+
+    fun setSubtitles(value: SubtitlePreferences) {
+        val safe = value.copy(language = value.language.take(64), scale = value.scale.coerceIn(0.6f, 1.8f),
+            offsetMs = value.offsetMs.coerceIn(-10_000, 10_000))
+        prefs.edit().putBoolean("subtitles_enabled", safe.enabled).putString("subtitle_language", safe.language)
+            .putFloat("subtitle_scale", safe.scale).putBoolean("subtitle_background", safe.background)
+            .putInt("subtitle_offset", safe.offsetMs).apply()
+        _subtitles.value = safe
+    }
 
     fun setDownloadWifiOnly(value: Boolean) {
         prefs.edit().putBoolean("download_wifi_only", value).apply()

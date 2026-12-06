@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -54,8 +56,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.skianime.app.AppContainer
+import com.skianime.app.isTelevision
 import com.skianime.app.data.Anime
 import com.skianime.app.data.AudioPreference
 import com.skianime.app.data.DownloadChoice
@@ -73,6 +82,7 @@ import com.skianime.app.data.Episode
 import com.skianime.app.data.TrackService
 import com.skianime.app.data.TrackStatus
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,6 +105,8 @@ fun DetailScreen(
     var downloadQuality by remember { mutableStateOf("auto") }
     var downloadEndEpisode by remember { mutableIntStateOf(1) }
     var attempt by remember { mutableIntStateOf(0) }
+    var focusedEpisode by rememberSaveable(animeId) { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
     var watched by remember(animeId) {
         mutableStateOf(container.watch.watchedEpisodes(animeId))
     }
@@ -201,7 +213,10 @@ fun DetailScreen(
                     epError = epError,
                     watched = watched,
                     resumeEpisode = resumeEpisode,
-                    onPlay = { episode -> onPlay(current, episode) },
+                    listState = listState,
+                    focusedEpisode = focusedEpisode,
+                    onEpisodeFocused = { focusedEpisode = it },
+                    onPlay = { episode -> focusedEpisode = episode; onPlay(current, episode) },
                     onDownload = { episode ->
                         downloadAudio = audioPreference
                         downloadQuality = "auto"
@@ -279,12 +294,31 @@ private fun DetailContent(
     epError: String?,
     watched: Set<Int>,
     resumeEpisode: Int?,
+    listState: LazyListState,
+    focusedEpisode: Int,
+    onEpisodeFocused: (Int) -> Unit,
     onPlay: (Int) -> Unit,
     onDownload: (Int) -> Unit,
     onTrack: () -> Unit,
     onToggleWatched: (Int) -> Unit
 ) {
+    val tv = LocalContext.current.isTelevision()
+    val requester = remember { FocusRequester() }
+    var restored by remember { mutableStateOf(false) }
+    LaunchedEffect(episodes, epLoading) {
+        if (!tv || restored || epLoading || episodes.isEmpty() || focusedEpisode == 0) return@LaunchedEffect
+        val index = episodes.indexOfFirst { it.number == focusedEpisode }
+        if (index < 0) return@LaunchedEffect
+        restored = true
+        if (listState.layoutInfo.visibleItemsInfo.none { it.key == focusedEpisode }) {
+            listState.scrollToItem(index + 4 + if (epError == null) 0 else 1)
+        }
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == focusedEpisode } }.first { it }
+        withFrameNanos { }
+        requester.requestFocus()
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
@@ -360,7 +394,10 @@ private fun DetailContent(
 
         items(episodes, key = { it.number }) { episode ->
             val isWatched = episode.number in watched
-            Column(Modifier.clickable { onPlay(episode.number) }) {
+            Column(Modifier
+                .then(if (tv && episode.number == focusedEpisode) Modifier.focusRequester(requester) else Modifier)
+                .onFocusChanged { if (it.hasFocus) onEpisodeFocused(episode.number) }
+                .clickable { onPlay(episode.number) }) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

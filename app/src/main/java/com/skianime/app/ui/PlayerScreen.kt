@@ -23,6 +23,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +57,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -96,11 +99,16 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SingleSampleMediaSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.CaptionStyleCompat
+import com.skianime.app.data.preferredSubtitle
+import java.util.concurrent.atomic.AtomicLong
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import com.skianime.app.AppContainer
+import com.skianime.app.MainActivity
 import com.skianime.app.R
 import com.skianime.app.isTelevision
 import com.skianime.app.data.Anime
@@ -120,11 +128,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-
-object PlayerPip {
-    @Volatile
-    var active = false
-}
 
 private val PLAYBACK_SPEEDS = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 private const val WATCH_SYNC_COMPLETION_FRACTION = 0.9
@@ -169,6 +172,7 @@ fun PlayerScreen(
         mutableStateOf<List<SourceStatus>>(emptyList())
     }
     val audioPreference by container.settings.audioPreference.collectAsStateWithLifecycle()
+    val subtitlePreferences by container.settings.subtitles.collectAsStateWithLifecycle()
     val autoSkipOpenings by container.settings.autoSkipOpenings.collectAsStateWithLifecycle()
     val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
     val relayUrl by container.settings.playbackRelayUrl.collectAsStateWithLifecycle()
@@ -182,11 +186,6 @@ fun PlayerScreen(
     }
 
     PlayerWindowEffects()
-
-    DisposableEffect(Unit) {
-        PlayerPip.active = true
-        onDispose { PlayerPip.active = false }
-    }
 
     fun nextEpisodeNumber(): Int? = anime?.episodes?.takeIf { episode < it }?.let { episode + 1 }
 
@@ -240,9 +239,7 @@ fun PlayerScreen(
             subtitleTracksKnown = false
             subtitleSelectionMade = false
             subtitles = value.subtitles
-            selectedSubtitle = value.subtitles.firstOrNull { it.isDefault }
-                ?: value.subtitles.firstOrNull { it.language.startsWith("en", ignoreCase = true) }
-                ?: value.subtitles.firstOrNull()
+            selectedSubtitle = preferredSubtitle(value.subtitles, container.settings.subtitles.value)
             loading = false
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -361,9 +358,7 @@ fun PlayerScreen(
                             subtitles = available
                             subtitleTracksKnown = known
                             if (!subtitleSelectionMade) {
-                                selectedSubtitle = available.firstOrNull { it.isDefault }
-                                    ?: available.firstOrNull { it.language.startsWith("en", ignoreCase = true) }
-                                    ?: available.firstOrNull()
+                                selectedSubtitle = preferredSubtitle(available, container.settings.subtitles.value)
                             }
                         },
                         relayUrl = if (relayBypassed) "" else relayUrl,
@@ -465,7 +460,8 @@ fun PlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = controlsVisible || sources?.kind == PlaybackKind.EMBED,
+            visible = (context.findActivity() as? MainActivity)?.pipMode != true &&
+                (controlsVisible || sources?.kind == PlaybackKind.EMBED),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter)
@@ -649,6 +645,8 @@ fun PlayerScreen(
             onSelect = {
                 subtitleSelectionMade = true
                 selectedSubtitle = it
+                container.settings.setSubtitles(subtitlePreferences.copy(enabled = it != null,
+                    language = it?.language ?: subtitlePreferences.language))
                 showSubtitleSheet = false
             },
             onDismiss = { showSubtitleSheet = false }
@@ -664,6 +662,7 @@ fun OfflinePlayerScreen(
     onBack: () -> Unit
 ) {
     val downloads by container.downloads.entries.collectAsStateWithLifecycle()
+    val subtitlePreferences by container.settings.subtitles.collectAsStateWithLifecycle()
     val autoSkipOpenings by container.settings.autoSkipOpenings.collectAsStateWithLifecycle()
     val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
     val entry = downloads.firstOrNull { it.id == downloadId }
@@ -687,7 +686,7 @@ fun OfflinePlayerScreen(
             }
         } else {
             var subtitles by remember(source) { mutableStateOf(source.subtitles) }
-            var selectedSubtitle by remember(source) { mutableStateOf(source.subtitles.firstOrNull { it.isDefault } ?: source.subtitles.firstOrNull()) }
+            var selectedSubtitle by remember(source) { mutableStateOf(preferredSubtitle(source.subtitles, subtitlePreferences)) }
             var subtitleSelectionMade by remember(source) { mutableStateOf(false) }
             var tracksKnown by remember(source) { mutableStateOf(false) }
             var showSubtitles by remember(source) { mutableStateOf(false) }
@@ -711,9 +710,7 @@ fun OfflinePlayerScreen(
                     subtitles = available
                     tracksKnown = known
                     if (!subtitleSelectionMade) {
-                        selectedSubtitle = available.firstOrNull { it.isDefault }
-                            ?: available.firstOrNull { it.language.startsWith("en", ignoreCase = true) }
-                            ?: available.firstOrNull()
+                        selectedSubtitle = preferredSubtitle(available, container.settings.subtitles.value)
                     }
                 },
                 onProgress = { position, duration ->
@@ -739,12 +736,14 @@ fun OfflinePlayerScreen(
                     onSelect = {
                         subtitleSelectionMade = true
                         selectedSubtitle = it
+                        container.settings.setSubtitles(subtitlePreferences.copy(enabled = it != null,
+                            language = it?.language ?: subtitlePreferences.language))
                         showSubtitles = false
                     },
                     onDismiss = { showSubtitles = false }
                 )
             }
-            if (controlsVisible) {
+            if (controlsVisible && (LocalContext.current.findActivity() as? MainActivity)?.pipMode != true) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -861,6 +860,11 @@ private fun VideoPlayer(
 ) {
     val context = LocalContext.current
     val appContainer = remember(context) { (context.applicationContext as com.skianime.app.SkianimeApp).container }
+    val activity = context.findActivity() as? MainActivity
+    val inPip = activity?.pipMode == true
+    val subtitlePreferences by appContainer.settings.subtitles.collectAsStateWithLifecycle()
+    val textOffsetUs = remember { AtomicLong(subtitlePreferences.offsetMs * 1000L) }
+    var appliedTextOffset by remember { mutableIntStateOf(subtitlePreferences.offsetMs) }
     val cacheLease = remember { appContainer.playbackCache.acquire() }
     val constrainedPlayback = remember(context) {
         val isTelevision = context.isTelevision()
@@ -871,7 +875,7 @@ private fun VideoPlayer(
     val qualityMonitor = remember(sources) { PlaybackQualityMonitor() }
     var appliedRestartToken by remember { mutableIntStateOf(restartToken) }
     val exoPlayer = remember {
-        val renderers = DefaultRenderersFactory(context)
+        val renderers = SubtitleRenderers(context, textOffsetUs)
             .setEnableDecoderFallback(true)
         ExoPlayer.Builder(context, renderers)
             .setSeekBackIncrementMs(RemotePlayerView.SEEK_INCREMENT_MS)
@@ -953,7 +957,9 @@ private fun VideoPlayer(
             }
         }
         exoPlayer.addListener(listener)
+        activity?.attachPipPlayer(exoPlayer)
         onDispose {
+            activity?.attachPipPlayer(null)
             exoPlayer.removeListener(listener)
             nativeView?.player = null
             if (exoPlayer.playbackState != Player.STATE_ENDED) {
@@ -999,8 +1005,16 @@ private fun VideoPlayer(
         }
     }
 
-    LaunchedEffect(sources, restartToken, relayUrl, relayToken) {
-        val startPosition = if (restartToken != appliedRestartToken) 0L else resumePositionMs.coerceAtLeast(0L)
+    LaunchedEffect(sources, restartToken, relayUrl, relayToken, subtitlePreferences.offsetMs) {
+        val changingOffset = appliedTextOffset != subtitlePreferences.offsetMs
+        val play = if (changingOffset) exoPlayer.playWhenReady else true
+        val startPosition = when {
+            restartToken != appliedRestartToken -> 0L
+            changingOffset -> exoPlayer.currentPosition.coerceAtLeast(0L)
+            else -> resumePositionMs.coerceAtLeast(0L)
+        }
+        appliedTextOffset = subtitlePreferences.offsetMs
+        textOffsetUs.set(subtitlePreferences.offsetMs * 1000L)
         appliedRestartToken = restartToken
         renderedFrame = false
         failureReported = false
@@ -1039,27 +1053,14 @@ private fun VideoPlayer(
 
         val item = MediaItem.Builder()
             .setUri(mediaRelayUrl(sources.url, sources.pageUrl, relayUrl))
+            .setMimeType(if (sources.kind == PlaybackKind.HLS) MimeTypes.APPLICATION_M3U8 else MimeTypes.VIDEO_MP4)
             .setSubtitleConfigurations(subtitleConfigs)
             .build()
-
-        val videoSource = if (sources.kind == PlaybackKind.PROGRESSIVE) {
-            ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
-        } else {
-            HlsMediaSource.Factory(dataSourceFactory).createMediaSource(item)
-        }
-        val subtitleSources = subtitleConfigs.map { config ->
-            SingleSampleMediaSource.Factory(dataSourceFactory)
-                .createMediaSource(config, C.TIME_UNSET)
-        }
-        val mediaSource = if (subtitleSources.isEmpty()) {
-            videoSource
-        } else {
-            MergingMediaSource(videoSource, *subtitleSources.toTypedArray())
-        }
+        val mediaSource = DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(item)
 
         exoPlayer.setMediaSource(mediaSource, startPosition)
         exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        exoPlayer.playWhenReady = play
     }
 
     LaunchedEffect(sources, relayUrl, relayToken, restartToken) {
@@ -1161,9 +1162,19 @@ private fun VideoPlayer(
                 }
             },
             update = { view ->
+                view.subtitleView?.apply {
+                    setApplyEmbeddedStyles(false)
+                    setFractionalTextSize(0.0533f * subtitlePreferences.scale)
+                    setStyle(CaptionStyleCompat(android.graphics.Color.WHITE,
+                        if (subtitlePreferences.background) 0xB0000000.toInt() else android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                        android.graphics.Color.BLACK, null))
+                }
+                view.useController = !inPip
+                if (inPip) view.hideController()
                 val timeout = if (controlsLocked) 0 else 4000
                 if (view.controllerShowTimeoutMs != timeout) view.controllerShowTimeoutMs = timeout
-                if (controlsLocked && !view.isControllerFullyVisible) view.showController()
+                if (controlsLocked && !inPip && !view.isControllerFullyVisible) view.showController()
                 view.setSkipIntervals(skipIntervals)
                 view.setActiveSkip(activeSkip?.takeUnless { "${it.type}:${it.startSeconds}" in skippedSegments })
                 view.onOptions = { onPlaybackOptions?.invoke() }
@@ -1186,7 +1197,7 @@ private fun VideoPlayer(
             modifier = Modifier.fillMaxSize()
         )
 
-        if (nativeControlsVisible && skipIntervals.isNotEmpty()) {
+        if (!inPip && nativeControlsVisible && skipIntervals.isNotEmpty()) {
             Row(
                 modifier = Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -1201,7 +1212,7 @@ private fun VideoPlayer(
             }
         }
 
-        activeSkip?.takeUnless { context.isTelevision() }?.let { interval ->
+        activeSkip?.takeUnless { context.isTelevision() || inPip }?.let { interval ->
             val skipKey = "${interval.type}:${interval.startSeconds}"
             if (skipKey !in skippedSegments) {
                 Button(
@@ -1555,6 +1566,9 @@ private fun SubtitleSheet(
     onSelect: (Subtitle?) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val settings = remember(context) { (context.applicationContext as com.skianime.app.SkianimeApp).container.settings }
+    val prefs by settings.subtitles.collectAsStateWithLifecycle()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1562,6 +1576,7 @@ private fun SubtitleSheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp)
         ) {
@@ -1572,6 +1587,22 @@ private fun SubtitleSheet(
             )
             val label = playbackAudioLabel(AudioPreference.SUB, subtitleType, subtitles.isNotEmpty(), tracksKnown)
             Text(label, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Size", modifier = Modifier.weight(1f))
+                TextButton(onClick = { settings.setSubtitles(prefs.copy(scale = prefs.scale - 0.1f)) }) { Text("Smaller") }
+                Text("${(prefs.scale * 100).toInt()}%")
+                TextButton(onClick = { settings.setSubtitles(prefs.copy(scale = prefs.scale + 0.1f)) }) { Text("Larger") }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Dark background", modifier = Modifier.weight(1f))
+                Switch(checked = prefs.background, onCheckedChange = { settings.setSubtitles(prefs.copy(background = it)) })
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { settings.setSubtitles(prefs.copy(offsetMs = prefs.offsetMs - 250)) }) { Text("Earlier") }
+                Text("${prefs.offsetMs / 1000.0}s", modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                TextButton(onClick = { settings.setSubtitles(prefs.copy(offsetMs = prefs.offsetMs + 250)) }) { Text("Later") }
+                TextButton(onClick = { settings.setSubtitles(prefs.copy(offsetMs = 0)) }) { Text("Reset") }
+            }
             if (subtitles.isNotEmpty()) {
                 SubtitleRow("Off", detail = "Disable soft subtitles", selected = selected == null) {
                     onSelect(null)

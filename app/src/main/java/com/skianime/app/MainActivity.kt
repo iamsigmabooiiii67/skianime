@@ -1,15 +1,27 @@
 package com.skianime.app
 
 import android.Manifest
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.media3.common.Player
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.skianime.app.ui.SkianimeRoot
@@ -19,12 +31,30 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val deepLinkAnime = mutableStateOf(0)
     private val accountCallback = mutableStateOf(0)
+    var pipMode by mutableStateOf(false)
+        private set
+    private var pipPlayer: Player? = null
+    private var enteredPip = false
+    private val pipListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) { updatePip() }
+    }
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!pipMode) return
+            when (intent.action) {
+                PIP_PLAY -> pipPlayer?.play()
+                PIP_PAUSE -> pipPlayer?.pause()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         deepLinkAnime.value = intent.getIntExtra(EXTRA_ANIME_ID, 0)
         requestNotificationPermission()
+        ContextCompat.registerReceiver(this, pipReceiver,
+            IntentFilter().apply { addAction(PIP_PLAY); addAction(PIP_PAUSE) }, ContextCompat.RECEIVER_NOT_EXPORTED)
 
         val container = (application as SkianimeApp).container
         handleAccountCallback(intent)
@@ -35,6 +65,65 @@ class MainActivity : ComponentActivity() {
                 SkianimeRoot(container, initialAnimeId = deepLinkAnime.value, accountCallback = accountCallback.value)
             }
         }
+    }
+
+    fun attachPipPlayer(player: Player?) {
+        pipPlayer?.removeListener(pipListener)
+        pipPlayer = player
+        player?.addListener(pipListener)
+        updatePip()
+    }
+
+    private fun supportsPip(): Boolean = Build.VERSION.SDK_INT >= 26 && !isTelevision() &&
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun updatePip() {
+        if (!supportsPip()) return
+        val player = pipPlayer
+        val playing = player?.playWhenReady == true && player.playbackState != Player.STATE_ENDED
+        val action = if (playing) PIP_PAUSE else PIP_PLAY
+        val title = if (playing) "Pause" else "Play"
+        val pending = PendingIntent.getBroadcast(this, 70,
+            Intent(action).setPackage(packageName), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
+            .setActions(if (player == null) emptyList() else listOf(RemoteAction(
+                Icon.createWithResource(this, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play),
+                title, title, pending)))
+        if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(player != null && playing)
+        try { setPictureInPictureParams(builder.build()) }
+        catch (_: IllegalStateException) { /* The window may already be closing. */ }
+        catch (_: IllegalArgumentException) { /* Some OEM windows reject PiP parameters. */ }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT !in 26..30 || !supportsPip() || pipPlayer?.playWhenReady != true) return
+        try { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+        catch (_: IllegalStateException) { pipPlayer?.pause() }
+    }
+
+    override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPip, newConfig)
+        pipMode = inPip
+        if (inPip) enteredPip = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!isInPictureInPictureMode) enteredPip = false
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        pipPlayer?.pause()
+        if (enteredPip) finish()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(pipReceiver)
+        attachPipPlayer(null)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -66,5 +155,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_ANIME_ID = "anime_id"
+        private const val PIP_PLAY = "com.skianime.app.PIP_PLAY"
+        private const val PIP_PAUSE = "com.skianime.app.PIP_PAUSE"
     }
 }

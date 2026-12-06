@@ -33,6 +33,7 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:exported="true"
             android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
             android:theme="@style/Theme.Skianime">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
