@@ -182,9 +182,12 @@ class EpisodeDownloadWorker(context: Context, params: WorkerParameters) : Corout
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(entry?.anime?.displayTitle ?: "Episode download")
-            .setContentText("Downloading episode ${entry?.episode ?: ""}")
+            .setContentText(
+                entry?.episodeLabel ?: "Preparing episode download"
+            )
+            .setStyle(NotificationCompat.BigTextStyle().bigText(entry?.displayLabel ?: "Preparing episode download"))
             .setContentIntent(open)
-            .setProgress(100, 0, true)
+            .setProgress(100, entry?.progress ?: 0, entry == null || entry.progress == 0)
             .setOngoing(true)
             .addAction(
                 R.drawable.ic_notification,

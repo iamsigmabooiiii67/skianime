@@ -32,6 +32,7 @@ import com.skianime.app.data.SettingsStore
 import com.skianime.app.data.SourceProxyApi
 import com.skianime.app.data.UpdateChecker
 import com.skianime.app.data.WatchStore
+import com.skianime.app.data.WatchSync
 import okhttp3.OkHttpClient
 import okhttp3.Call
 import okhttp3.EventListener
@@ -46,6 +47,7 @@ class SkianimeApp : Application() {
         super.onCreate()
         diagnostics.install()
         container = AppContainer(this)
+        container.watchSync.resume()
         createNotificationChannel()
         scheduleEpisodeChecks()
     }
@@ -104,6 +106,7 @@ class AppContainer(private val context: Context) {
     private val anilist = AniListApi(client, settings)
     private val malTokens = MalTokenClient(client)
     private val mal = MalApi(client, settings, malTokens)
+    val watchSync = WatchSync(context, settings, anilist, mal)
     val accounts = AccountOAuth(settings.accounts, anilist, mal, malTokens)
     private val anizone = AniZoneProvider(sourceClient)
     private val anihq = AniHqProvider(sourceClient)

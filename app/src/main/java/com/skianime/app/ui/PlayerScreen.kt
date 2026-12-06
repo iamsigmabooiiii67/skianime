@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -44,11 +45,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -89,7 +90,6 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -127,6 +127,7 @@ object PlayerPip {
 }
 
 private val PLAYBACK_SPEEDS = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+private const val WATCH_SYNC_COMPLETION_FRACTION = 0.9
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @OptIn(UnstableApi::class)
@@ -142,6 +143,9 @@ fun PlayerScreen(
     val isTv = remember(context) { context.isTelevision() }
     var anime by remember { mutableStateOf<Anime?>(null) }
     var sources by remember { mutableStateOf<EpisodeSources?>(null) }
+    var playbackPositionMs by remember(animeId, episode) {
+        mutableStateOf(container.watch.resumePosition(animeId, episode))
+    }
     var subtitles by remember { mutableStateOf<List<Subtitle>>(emptyList()) }
     var selectedSubtitle by remember { mutableStateOf<Subtitle?>(null) }
     var subtitleTracksKnown by remember(animeId, episode) { mutableStateOf(false) }
@@ -324,9 +328,15 @@ fun PlayerScreen(
                                     failedProviders = emptySet()
                                     loadAttempt++
                                 }
-                            ) { Text("Retry") }
+                             ) { Text("Retry") }
+                            Button(onClick = { showSourceSheet = true }) { Text("Sources") }
                             Button(onClick = onBack) { Text("Back") }
                         }
+                        TextButton(onClick = {
+                            container.settings.setAudioPreference(
+                                if (audioPreference == AudioPreference.SUB) AudioPreference.DUB else AudioPreference.SUB
+                            )
+                        }) { Text(if (audioPreference == AudioPreference.SUB) "Switch to Dub" else "Switch to Sub") }
                     }
                 }
             }
@@ -357,16 +367,26 @@ fun PlayerScreen(
                         skipIntervals = skipIntervals,
                         autoSkipOpenings = autoSkipOpenings,
                         autoSkipEndings = autoSkipEndings,
-                        resumePositionMs = container.watch.resumePosition(animeId, episode),
+                        resumePositionMs = maxOf(playbackPositionMs, container.watch.resumePosition(animeId, episode)),
                         restartToken = restartToken,
                         onControlsVisible = { controlsVisible = it },
-                        onProgress = { position ->
-                            anime?.let { container.watch.saveProgress(it, episode, position) }
+                        onStarted = {
+                            anime?.let { container.watchSync.record(it) }
+                        },
+                        onProgress = { position, duration ->
+                            playbackPositionMs = position
+                            anime?.let { media ->
+                                container.watch.saveProgress(media, episode, position)
+                                if (duration > 0 && position >= duration * WATCH_SYNC_COMPLETION_FRACTION) {
+                                    container.watchSync.record(media, episode)
+                                }
+                            }
                         },
                         onFinished = {
                             ended = true
                             anime?.let { media ->
                                 container.watch.setEpisodeWatched(animeId, episode, true)
+                                container.watchSync.record(media, episode)
                                 val next = nextEpisodeNumber()
                                 if (next != null) {
                                     container.watch.saveProgress(media, next, 0)
@@ -375,11 +395,14 @@ fun PlayerScreen(
                                 }
                             }
                         },
-                        onError = { message ->
+                        onError = { message, position ->
+                            playbackPositionMs = position
+                            anime?.let { container.watch.saveProgress(it, episode, position) }
                             if (relayUrl.isNotBlank() && !relayBypassed) {
                                 relayBypassed = true
                             } else {
                                 val provider = sources?.provider
+                                container.repo.invalidateSource(animeId, episode, audioPreference, provider)
                                 if (provider == null) {
                                     error = message
                                     loading = false
@@ -408,6 +431,10 @@ fun PlayerScreen(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+                    Button(
+                        onClick = { showControlsMenu = true },
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+                    ) { Text("Options") }
                 }
             }
         }
@@ -516,80 +543,45 @@ fun PlayerScreen(
                                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Box {
-                            Surface(
-                                onClick = { showControlsMenu = true },
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
-                            ) {
-                                Icon(
-                                    Icons.Default.MoreVert,
-                                    contentDescription = "Playback options",
-                                    tint = Color.White,
-                                    modifier = Modifier.padding(9.dp)
-                                )
-                            }
-                            val directPlayback = sources?.kind == PlaybackKind.HLS ||
-                                sources?.kind == PlaybackKind.PROGRESSIVE
-                            DropdownMenu(
-                                expanded = showControlsMenu,
-                                onDismissRequest = { showControlsMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(if (audioPreference == AudioPreference.SUB) "Switch to Dub" else "Switch to Sub") },
-                                    onClick = {
-                                        showControlsMenu = false
-                                        container.settings.setAudioPreference(
-                                            if (audioPreference == AudioPreference.SUB) AudioPreference.DUB else AudioPreference.SUB
-                                        )
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Sources") },
-                                    onClick = {
-                                        showControlsMenu = false
-                                        showSourceSheet = true
-                                    }
-                                )
-                                if (directPlayback) {
-                                    DropdownMenuItem(
-                                        text = { Text("Playback speed · ${speedLabel(PLAYBACK_SPEEDS[speedIndex])}") },
-                                        onClick = {
-                                            showControlsMenu = false
-                                            showSpeedSheet = true
-                                        }
-                                    )
-                                }
-                                if (directPlayback && videoQualities.size > 1) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            val label = videoQualities.firstOrNull {
-                                                it.id == selectedVideoQualityId
-                                            }?.label ?: "Auto"
-                                            Text("Video quality · $label")
-                                        },
-                                        onClick = {
-                                            showControlsMenu = false
-                                            showQualitySheet = true
-                                        }
-                                    )
-                                }
-                                if (directPlayback) {
-                                    DropdownMenuItem(
-                                        text = { Text("Subtitles") },
-                                        onClick = {
-                                            showControlsMenu = false
-                                            showSubtitleSheet = true
-                                        }
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
+        }
+    }
+
+    val directPlayback = sources?.kind == PlaybackKind.HLS || sources?.kind == PlaybackKind.PROGRESSIVE
+    DropdownMenu(expanded = showControlsMenu, onDismissRequest = { showControlsMenu = false }) {
+        DropdownMenuItem(
+            text = { Text(if (audioPreference == AudioPreference.SUB) "Switch to Dub" else "Switch to Sub") },
+            onClick = {
+                showControlsMenu = false
+                container.settings.setAudioPreference(
+                    if (audioPreference == AudioPreference.SUB) AudioPreference.DUB else AudioPreference.SUB
+                )
+            }
+        )
+        DropdownMenuItem(
+            text = { Text("Sources") },
+            onClick = { showControlsMenu = false; showSourceSheet = true }
+        )
+        if (directPlayback) {
+            DropdownMenuItem(
+                text = { Text("Playback speed · ${speedLabel(PLAYBACK_SPEEDS[speedIndex])}") },
+                onClick = { showControlsMenu = false; showSpeedSheet = true }
+            )
+            if (videoQualities.size > 1) {
+                DropdownMenuItem(
+                    text = {
+                        val label = videoQualities.firstOrNull { it.id == selectedVideoQualityId }?.label ?: "Auto"
+                        Text("Video quality · $label")
+                    },
+                    onClick = { showControlsMenu = false; showQualitySheet = true }
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Subtitles") },
+                onClick = { showControlsMenu = false; showSubtitleSheet = true }
+            )
         }
     }
 
@@ -712,13 +704,18 @@ fun OfflinePlayerScreen(
                             ?: available.firstOrNull()
                     }
                 },
-                onProgress = { position ->
+                onProgress = { position, duration ->
                     container.watch.saveProgress(entry.anime, entry.episode, position)
+                    if (duration > 0 && position >= duration * WATCH_SYNC_COMPLETION_FRACTION) {
+                        container.watchSync.record(entry.anime, entry.episode)
+                    }
                 },
+                onStarted = { container.watchSync.record(entry.anime) },
                 onFinished = {
                     container.watch.setEpisodeWatched(entry.anime.id, entry.episode, true)
+                    container.watchSync.record(entry.anime, entry.episode)
                 },
-                onError = { playbackError = it },
+                onError = { message, _ -> playbackError = message },
                 modifier = Modifier.fillMaxSize()
             )
             if (showSubtitles) {
@@ -840,40 +837,30 @@ private fun VideoPlayer(
     resumePositionMs: Long,
     restartToken: Int,
     onControlsVisible: (Boolean) -> Unit,
-    onProgress: (Long) -> Unit,
+    onProgress: (Long, Long) -> Unit,
+    onStarted: () -> Unit,
     onFinished: () -> Unit,
-    onError: (String) -> Unit,
+    onError: (String, Long) -> Unit,
     onPlaybackOptions: (() -> Unit)? = null,
     controlsLocked: Boolean = false,
     onSubtitleTracksChanged: (List<Subtitle>, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val exoPlayer = remember {
+    val constrainedPlayback = remember(context) {
         val isTelevision = context.isTelevision()
         val activityManager = context.getSystemService(ActivityManager::class.java)
-        val isLowMemory = !android.os.Process.is64Bit() || activityManager?.isLowRamDevice == true
-        val constrainedPlayback = isTelevision || isLowMemory
-        val targetBufferBytes = if (constrainedPlayback) {
-            12 * 1024 * 1024
-        } else {
-            48 * 1024 * 1024
-        }
+        isTelevision || !android.os.Process.is64Bit() || activityManager?.isLowRamDevice == true
+    }
+    val stallMonitor = remember(sources, relayUrl, relayToken, restartToken) { PlaybackStallMonitor() }
+    var appliedRestartToken by remember { mutableIntStateOf(restartToken) }
+    val exoPlayer = remember {
         val renderers = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                /* minBufferMs = */ 5_000,
-                /* maxBufferMs = */ 12_000,
-                /* bufferForPlaybackMs = */ 1_000,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_000
-            )
-            .setTargetBufferBytes(targetBufferBytes)
-            .build()
         ExoPlayer.Builder(context, renderers)
             .setSeekBackIncrementMs(RemotePlayerView.SEEK_INCREMENT_MS)
             .setSeekForwardIncrementMs(RemotePlayerView.SEEK_INCREMENT_MS)
-            .setLoadControl(loadControl)
+            .setLoadControl(playbackLoadControl(constrainedPlayback))
             .setHandleAudioBecomingNoisy(true)
             .build()
             .apply {
@@ -902,6 +889,7 @@ private fun VideoPlayer(
     val currentSources by rememberUpdatedState(sources)
     val currentOnControlsVisible by rememberUpdatedState(onControlsVisible)
     val currentOnSubtitleTracksChanged by rememberUpdatedState(onSubtitleTracksChanged)
+    val currentOnStarted by rememberUpdatedState(onStarted)
 
     DisposableEffect(Unit) {
         val listener = object : Player.Listener {
@@ -918,18 +906,19 @@ private fun VideoPlayer(
                     tracks.groups.none { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
                 ) {
                     failureReported = true
-                    currentOnError("Stream has no video track")
+                    currentOnError("Stream has no video track", exoPlayer.currentPosition)
                 }
             }
 
             override fun onRenderedFirstFrame() {
                 renderedFrame = true
+                currentOnStarted()
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 if (failureReported) return
                 failureReported = true
-                currentOnError(error.message ?: "Playback failed")
+                currentOnError(error.message ?: "Playback failed", exoPlayer.currentPosition)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -941,7 +930,7 @@ private fun VideoPlayer(
             exoPlayer.removeListener(listener)
             nativeView?.player = null
             if (exoPlayer.playbackState != Player.STATE_ENDED) {
-                currentOnProgress(exoPlayer.currentPosition)
+                currentOnProgress(exoPlayer.currentPosition, exoPlayer.duration)
             }
             exoPlayer.release()
         }
@@ -956,7 +945,7 @@ private fun VideoPlayer(
     LaunchedEffect(Unit) {
         while (true) {
             delay(5000)
-            if (exoPlayer.isPlaying) currentOnProgress(exoPlayer.currentPosition)
+            if (exoPlayer.isPlaying) currentOnProgress(exoPlayer.currentPosition, exoPlayer.duration)
         }
     }
 
@@ -983,6 +972,8 @@ private fun VideoPlayer(
     }
 
     LaunchedEffect(sources, restartToken, relayUrl, relayToken) {
+        val startPosition = if (restartToken != appliedRestartToken) 0L else resumePositionMs.coerceAtLeast(0L)
+        appliedRestartToken = restartToken
         renderedFrame = false
         failureReported = false
         val page = Uri.parse(sources.pageUrl)
@@ -1035,28 +1026,24 @@ private fun VideoPlayer(
             MergingMediaSource(videoSource, *subtitleSources.toTypedArray())
         }
 
-        exoPlayer.setMediaSource(mediaSource)
+        exoPlayer.setMediaSource(mediaSource, startPosition)
         exoPlayer.prepare()
-        if (restartToken == 0 && resumePositionMs > 0) {
-            exoPlayer.seekTo(resumePositionMs)
-        }
         exoPlayer.playWhenReady = true
     }
 
-    LaunchedEffect(sources, relayUrl, relayToken) {
-        repeat(6) { step ->
-            delay(5000)
-            if (renderedFrame || failureReported || exoPlayer.playerError != null ||
-                exoPlayer.playbackState == Player.STATE_ENDED
+    LaunchedEffect(sources, relayUrl, relayToken, restartToken) {
+        while (!failureReported) {
+            delay(2_000)
+            if (stallMonitor.update(
+                    SystemClock.elapsedRealtime(),
+                    exoPlayer.playbackState,
+                    exoPlayer.playWhenReady,
+                    renderedFrame,
+                    relayUrl.isNotBlank()
+                )
             ) {
-                return@LaunchedEffect
-            }
-            val readyWithoutPicture =
-                exoPlayer.playbackState == Player.STATE_READY && step >= 2
-            val relayStalled = relayUrl.isNotBlank() && step >= 1
-            if (readyWithoutPicture || relayStalled || step >= 5) {
                 failureReported = true
-                currentOnError(if (relayStalled) "Relay stream did not start" else "Stream did not start")
+                currentOnError("Stream stalled", exoPlayer.currentPosition)
             }
         }
     }

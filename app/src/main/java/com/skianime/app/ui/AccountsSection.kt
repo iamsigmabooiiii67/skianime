@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.Image
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -21,11 +23,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skianime.app.AppContainer
+import com.skianime.app.R
 import com.skianime.app.data.TrackService
 import kotlinx.coroutines.launch
 
@@ -33,6 +38,8 @@ import kotlinx.coroutines.launch
 internal fun AccountsSection(container: AppContainer) {
     val sessions by container.settings.accounts.sessions.collectAsStateWithLifecycle()
     val connection by container.accounts.state.collectAsStateWithLifecycle()
+    val syncEnabled by container.settings.watchSyncEnabled.collectAsStateWithLifecycle()
+    val syncStatus by container.watchSync.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var manual by remember { mutableStateOf(false) }
@@ -47,7 +54,14 @@ internal fun AccountsSection(container: AppContainer) {
         TrackService.entries.forEach { service ->
             val session = sessions[service]
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(service.label, style = MaterialTheme.typography.titleSmall)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Image(
+                        painterResource(if (service == TrackService.ANILIST) R.drawable.ic_anilist else R.drawable.ic_myanimelist),
+                        contentDescription = "${service.label} logo",
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Text(service.label, style = MaterialTheme.typography.titleSmall)
+                }
                 Text(
                     when {
                         session == null -> "Not connected"
@@ -100,6 +114,19 @@ internal fun AccountsSection(container: AppContainer) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        PreferenceSwitch(
+            title = "Sync watch progress",
+            description = "Add started anime as Watching and update completed episode counts. Minute-by-minute resume stays on this device.",
+            checked = syncEnabled,
+            onCheckedChange = {
+                container.settings.setWatchSyncEnabled(it)
+                if (it) container.watchSync.syncNow()
+            }
+        )
+        Text(syncStatus, style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { container.watchSync.syncNow() }, enabled = syncEnabled && sessions.isNotEmpty()) {
+            Text("Sync now")
+        }
         TextButton(onClick = { manual = !manual }) {
             Text(if (manual) "Hide manual token entry" else "Manual token entry / TV help")
         }

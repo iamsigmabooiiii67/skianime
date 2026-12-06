@@ -6,6 +6,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -21,6 +22,7 @@ class OneTwoThreeAnimeProviderTest {
     private var episodeLinks = listOf("1" to "1", "1.5" to "1.5", "2" to "2", "3" to "3")
     private var failedIds = emptySet<String>()
     private var episodeListStatus = 200
+    private var tracks = JSONArray()
     private lateinit var provider: OneTwoThreeAnimeProvider
     private val anime = Anime(
         id = 42,
@@ -108,6 +110,34 @@ class OneTwoThreeAnimeProviderTest {
         assertTrue(resolvedIds.isEmpty())
     }
 
+    @Test
+    fun preservesSoftSubtitlesAndSkipsPreviewTracks() = runBlocking {
+        tracks = JSONArray("""[
+            {"kind":"captions","file":"/captions/en.vtt","label":"English","srclang":"en","default":true,"format":"vtt"},
+            {"kind":"subtitles","src":"https://captions.example/es.srt","label":"Spanish","language":"es"},
+            {"kind":"thumbnails","file":"/previews.vtt"},
+            {"kind":"captions","file":""}
+        ]""")
+
+        val source = provider.sources(anime, 2)
+
+        assertEquals(SubtitleType.SOFT, source.subtitleType)
+        assertEquals(listOf("en", "es"), source.subtitles.map { it.language })
+        assertEquals(server.url("/captions/en.vtt").toString(), source.subtitles.first().url)
+        assertEquals("https://captions.example/es.srt", source.subtitles.last().url)
+        assertEquals("English", source.subtitles.first().label)
+        assertEquals("vtt", source.subtitles.first().format)
+        assertTrue(source.subtitles.first().isDefault)
+    }
+
+    @Test
+    fun missingCaptionTracksDoNotImplyHardsub() = runBlocking {
+        val source = provider.sources(anime, 2)
+
+        assertTrue(source.subtitles.isEmpty())
+        assertEquals(SubtitleType.UNKNOWN, source.subtitleType)
+    }
+
     private fun respond(request: RecordedRequest): MockResponse {
         val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
         return when (url.encodedPath) {
@@ -138,7 +168,10 @@ class OneTwoThreeAnimeProviderTest {
             }
             "/hs/getSources" -> {
                 val token = url.queryParameter("id") ?: return MockResponse().setResponseCode(400)
-                jsonResponse("sources", server.url("/video/$token.m3u8").toString())
+                MockResponse().setHeader("Content-Type", "application/json").setBody(
+                    JSONObject().put("sources", server.url("/video/$token.m3u8").toString())
+                        .put("tracks", tracks).toString()
+                )
             }
             else -> MockResponse().setResponseCode(404)
         }

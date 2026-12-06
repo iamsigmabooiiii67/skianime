@@ -72,10 +72,23 @@ class AccountOAuthTest {
     }
 
     @Test
+    fun aniListImplicitLoginUsesItsRegisteredRedirectAndKeepsFreshState() {
+        val first = oauth.authorizationUrl(TrackService.ANILIST).toHttpUrl()
+        val second = oauth.authorizationUrl(TrackService.ANILIST).toHttpUrl()
+
+        assertEquals("https://anilist.co/api/v2/oauth/authorize", first.newBuilder().query(null).build().toString())
+        assertEquals(setOf("client_id", "response_type", "state"), first.queryParameterNames)
+        assertEquals("59042", first.queryParameter("client_id"))
+        assertEquals("token", first.queryParameter("response_type"))
+        assertNull("AniList rejects a redirect_uri override after browser sign-in", first.queryParameter("redirect_uri"))
+        assertTrue(first.queryParameter("state")!!.matches(Regex("[A-Za-z0-9_-]{43,128}")))
+        assertNotEquals(first.queryParameter("state"), second.queryParameter("state"))
+    }
+
+    @Test
     fun connectsAniListFromItsFragmentAndRejectsReplay() = runBlocking {
         val url = oauth.authorizationUrl(TrackService.ANILIST).toHttpUrl()
         assertEquals("59042", url.queryParameter("client_id"))
-        assertEquals(ANILIST_REDIRECT, url.queryParameter("redirect_uri"))
         val callback = "$ANILIST_REDIRECT#access_token=anilist-access&token_type=Bearer&expires_in=3600&state=${url.queryParameter("state")}"
         server.enqueue(MockResponse().setBody("""{"data":{"Viewer":{"name":"Alice"}}}"""))
 
@@ -88,6 +101,23 @@ class AccountOAuthTest {
         assertEquals(1, server.requestCount)
         assertEquals("anilist-access", accounts.session(TrackService.ANILIST)?.accessToken)
         assertFalse(oauth.state.value.busy)
+    }
+
+    @Test
+    fun aniListStillRejectsMissingOrMismatchedState() = runBlocking {
+        accounts.save(TrackService.ANILIST, AccountSession("existing"))
+        val url = oauth.authorizationUrl(TrackService.ANILIST).toHttpUrl()
+        val token = "access_token=untrusted&token_type=Bearer&expires_in=3600"
+
+        oauth.complete("$ANILIST_REDIRECT#$token")
+        oauth.complete("$ANILIST_REDIRECT#$token&state=wrong")
+
+        assertEquals(0, server.requestCount)
+        assertEquals("existing", accounts.session(TrackService.ANILIST)?.accessToken)
+        server.enqueue(MockResponse().setBody("""{"data":{"Viewer":{"name":"Alice"}}}"""))
+        oauth.complete("$ANILIST_REDIRECT#$token&state=${url.queryParameter("state")}")
+        assertEquals("Alice", accounts.session(TrackService.ANILIST)?.userName)
+        assertEquals(1, server.requestCount)
     }
 
     @Test

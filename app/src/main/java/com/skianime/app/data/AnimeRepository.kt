@@ -81,8 +81,9 @@ class AnimeRepository(
         )
     }
 
-    fun sourceOptions(audio: AudioPreference): List<SourceOption> = sourceProxy.options(audio)
-        .ifEmpty { specs(audio).map { SourceOption(it.id, it.name, it.note) } }
+    fun sourceOptions(audio: AudioPreference): List<SourceOption> =
+        (sourceProxy.options(audio).map { it.copy(note = "Server · ${it.note}") } +
+            specs(audio).map { SourceOption(it.id, it.name, "On device · ${it.note}") }).distinctBy { it.id }
 
     suspend fun refreshSourceOptions(audio: AudioPreference): List<SourceOption> {
         sourceResult(4_000L) { sourceProxy.providers() }
@@ -91,6 +92,13 @@ class AnimeRepository(
 
     fun sourceName(id: String?): String =
         id?.let { sourceProxy.name(it) ?: SOURCE_NAMES[it] ?: it.removePrefix(PROXY_PROVIDER_PREFIX) } ?: ""
+
+    fun invalidateSource(animeId: Int, episode: Int, audio: AudioPreference, provider: String? = null) {
+        sourceCache.keys.removeAll {
+            it.anime == animeId && it.episode == episode && it.audio == audio &&
+                (provider == null || it.provider == provider)
+        }
+    }
 
     suspend fun sources(
         anime: Anime,
@@ -103,6 +111,7 @@ class AnimeRepository(
         timeoutMs: Long = SOURCE_ATTEMPT_TIMEOUT
     ): EpisodeSources {
         val availablePreferred = preferred?.takeUnless { it in exclude }
+        var serverFailure: Throwable? = null
         if (availablePreferred == null || availablePreferred.startsWith(PROXY_PROVIDER_PREFIX)) {
             val remote = sourceResult(SOURCE_PROXY_TIMEOUT) {
                 sourceProxy.sources(
@@ -116,6 +125,7 @@ class AnimeRepository(
                 )
             }
             remote.getOrNull()?.let { return it }
+            serverFailure = remote.exceptionOrNull()
         }
         val attempts = specs(audio)
             .filterNot { it.id in exclude }
@@ -148,7 +158,11 @@ class AnimeRepository(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            if (allowEmbed && embedFallback != null) embedFallback else throw failure
+            if (allowEmbed && embedFallback != null) return embedFallback
+            throw IOException(
+                "No source could play episode $episode in ${audio.label}. Try another source or audio option.",
+                failure
+            ).apply { serverFailure?.let(::addSuppressed) }
         }
     }
 

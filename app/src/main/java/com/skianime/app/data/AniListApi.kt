@@ -108,6 +108,34 @@ class AniListApi(
             Unit
         }
 
+    internal suspend fun syncWatch(mediaId: Int, progress: Int?, total: Int?, account: String) = withContext(Dispatchers.IO) {
+        val snapshot = settings.accounts.snapshot(TrackService.ANILIST)
+        if (snapshot.session?.userName?.trim()?.lowercase() != account) throw IOException("Account changed.")
+        val token = requireToken()
+        val response = post(buildJsonObject {
+            put("query", WATCH_ENTRY_QUERY)
+            put("variables", buildJsonObject { put("id", mediaId) })
+        }, token)
+        val media = response.data?.media ?: throw IOException("AniList did not return this anime's list status.")
+        val entry = media.mediaListEntry
+        if (entry?.status == "REPEATING") return@withContext
+        val remote = entry?.let { row ->
+            RemoteWatchEntry(row.progress, TrackStatus.entries.firstOrNull { it.anilist == row.status } ?: TrackStatus.WATCHING)
+        }
+        val desired = mergedWatchEntry(remote, progress, media.episodes ?: total)
+        if (remote != null && remote == desired) return@withContext
+        if (settings.accounts.snapshot(TrackService.ANILIST).version != snapshot.version) throw IOException("Account changed.")
+        post(buildJsonObject {
+            put("query", SAVE_ENTRY_QUERY)
+            put("variables", buildJsonObject {
+                put("mediaId", mediaId)
+                put("status", desired.status.anilist)
+                put("progress", desired.progress)
+            })
+        }, token)
+        Unit
+    }
+
     suspend fun viewerName(token: String = requireToken()): String = withContext(Dispatchers.IO) {
         val body = buildJsonObject { put("query", VIEWER_QUERY) }
         post(body, token).data?.viewer?.name?.takeIf { it.isNotBlank() }
@@ -162,8 +190,12 @@ class AniListApi(
                 throw AccountHttpException("AniList", response.code)
             }
             val parsed = json.decodeFromString<AniListResponse>(text)
-            val error = parsed.errors?.firstOrNull()?.message
-            if (error != null) throw IOException(error)
+            val error = parsed.errors?.firstOrNull()
+            if (error != null) {
+                val status = error.status
+                if (status != null) throw AccountHttpException("AniList", status)
+                throw IOException("AniList could not complete the request.")
+            }
             parsed
         }
     }
@@ -317,6 +349,16 @@ class AniListApi(
               }
             }
         """
+
+        const val WATCH_ENTRY_QUERY = """
+            query (${'$'}id: Int) {
+              Media(id: ${'$'}id, type: ANIME) {
+                id
+                episodes
+                mediaListEntry { progress status }
+              }
+            }
+        """
     }
 }
 
@@ -327,7 +369,7 @@ private data class AniListResponse(
 )
 
 @Serializable
-private data class AniListError(val message: String? = null)
+private data class AniListError(val message: String? = null, val status: Int? = null)
 
 @Serializable
 private data class AniListData(
@@ -356,6 +398,7 @@ private data class AniListAiringSchedule(
 @Serializable
 private data class AniListMediaList(
     val progress: Int = 0,
+    val status: String? = null,
     val media: AniListMedia? = null
 )
 
@@ -369,6 +412,7 @@ private data class AniListAiring(
 private data class AniListMedia(
     val id: Int,
     val idMal: Int? = null,
+    val mediaListEntry: AniListMediaList? = null,
     val title: AniListTitle = AniListTitle(),
     val coverImage: AniListCover? = null,
     val bannerImage: String? = null,

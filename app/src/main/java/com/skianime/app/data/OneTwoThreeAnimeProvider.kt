@@ -22,8 +22,8 @@ class OneTwoThreeAnimeProvider(
         audio: AudioPreference = AudioPreference.SUB
     ): EpisodeSources = withContext(Dispatchers.IO) {
         val show = resolveShow(anime, episode, audio)
-        val url = runCatching { streamUrl(show.target) }.getOrNull()
-        if (url == null) {
+        val stream = runCatching { streamData(show.target) }.getOrNull()
+        if (stream == null) {
             return@withContext EpisodeSources(
                 url = show.target,
                 pageUrl = show.target,
@@ -36,17 +36,18 @@ class OneTwoThreeAnimeProvider(
         }
 
         EpisodeSources(
-            url = url,
+            url = stream.url,
             pageUrl = "https://play2.echovideo.ru/",
             qualities = listOf("auto"),
-            subtitles = emptyList(),
-            kind = if (url.contains(".m3u8", ignoreCase = true)) {
+            subtitles = stream.subtitles,
+            kind = if (stream.url.contains(".m3u8", ignoreCase = true)) {
                 PlaybackKind.HLS
             } else {
                 PlaybackKind.PROGRESSIVE
             },
             audio = show.audio,
-            provider = "123Anime"
+            provider = "123Anime",
+            subtitleType = if (stream.subtitles.isNotEmpty()) SubtitleType.SOFT else SubtitleType.UNKNOWN
         )
     }
 
@@ -161,7 +162,7 @@ class OneTwoThreeAnimeProvider(
         return null
     }
 
-    private fun streamUrl(target: String): String? {
+    private fun streamData(target: String): ThreeStream? {
         val uri = target.toHttpUrlOrNull() ?: return null
         val token = uri.pathSegments.lastOrNull()?.takeIf { it.isNotEmpty() } ?: return null
 
@@ -187,7 +188,7 @@ class OneTwoThreeAnimeProvider(
         return cookie?.takeIf { it.isNotBlank() }?.let { sourceFrom(url, target, it) }
     }
 
-    private fun sourceFrom(url: String, referer: String, cookie: String? = null): String? {
+    private fun sourceFrom(url: String, referer: String, cookie: String? = null): ThreeStream? {
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
@@ -200,7 +201,7 @@ class OneTwoThreeAnimeProvider(
         }
         val json = runCatching { JSONObject(response) }.getOrNull() ?: return null
         val raw = json.opt("sources") ?: return null
-        return when (raw) {
+        val streamUrl = when (raw) {
             is String -> raw.takeIf { it.isNotBlank() }
             is JSONArray -> (0 until raw.length()).firstNotNullOfOrNull { index ->
                 val item = raw.optJSONObject(index) ?: return@firstNotNullOfOrNull null
@@ -210,7 +211,26 @@ class OneTwoThreeAnimeProvider(
             is JSONObject -> raw.optString("file").takeIf { it.isNotBlank() }
                 ?: raw.optString("url").takeIf { it.isNotBlank() }
             else -> null
+        } ?: return null
+        val tracks = json.optJSONArray("tracks") ?: json.optJSONArray("subtitles") ?: JSONArray()
+        val subtitles = (0 until tracks.length()).mapNotNull { index ->
+            val track = tracks.optJSONObject(index) ?: return@mapNotNull null
+            val kind = track.optString("kind").lowercase()
+            if (kind.isNotBlank() && kind !in setOf("captions", "subtitles")) return@mapNotNull null
+            val file = track.optString("file").ifBlank { track.optString("src") }
+            val captionUrl = referer.toHttpUrlOrNull()?.resolve(file)?.toString()
+                ?.takeIf { file.isNotBlank() } ?: return@mapNotNull null
+            Subtitle(
+                url = captionUrl,
+                label = track.optString("label").ifBlank { "Subtitles" },
+                language = track.optString("srclang").ifBlank {
+                    track.optString("language").ifBlank { "und" }
+                },
+                isDefault = track.optBoolean("default"),
+                format = track.optString("format").takeIf { it.isNotBlank() }
+            )
         }
+        return ThreeStream(streamUrl, subtitles)
     }
 
     private fun execute(
@@ -266,3 +286,4 @@ private data class AnimeCandidate(
 
 private data class AnimeShow(val target: String, val audio: AudioPreference)
 private data class ThreeResponse(val code: Int, val body: String)
+private data class ThreeStream(val url: String, val subtitles: List<Subtitle>)

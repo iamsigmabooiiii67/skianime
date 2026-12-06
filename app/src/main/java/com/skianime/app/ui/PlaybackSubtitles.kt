@@ -20,7 +20,6 @@ internal fun playbackAudioLabel(
     val type = when {
         hasTextTracks -> SubtitleType.SOFT
         declared != SubtitleType.UNKNOWN -> declared
-        tracksKnown -> SubtitleType.HARD
         else -> SubtitleType.UNKNOWN
     }
     return "Sub · ${type.label}"

@@ -166,5 +166,92 @@ class AccountApiTest {
         assertNull(server.takeRequest().getHeader("Authorization"))
     }
 
+    @Test
+    fun automaticAniListSyncAddsWatchingWithoutInventingCompletedEpisodes() = runBlocking {
+        accounts.save(TrackService.ANILIST, AccountSession("ani", userName = "Alice"))
+        server.enqueue(MockResponse().setBody("""{"data":{"Media":{"id":42,"episodes":12,"mediaListEntry":null}}}"""))
+        server.enqueue(MockResponse().setBody("""{"data":{}}"""))
+
+        anilist.syncWatch(42, null, 12, "alice")
+
+        assertEquals("Bearer ani", server.takeRequest().getHeader("Authorization"))
+        val variables = JSONObject(server.takeRequest().body.readUtf8()).getJSONObject("variables")
+        assertEquals(42, variables.getInt("mediaId"))
+        assertEquals("CURRENT", variables.getString("status"))
+        assertEquals(0, variables.getInt("progress"))
+    }
+
+    @Test
+    fun automaticSyncNeverLowersEitherServicesRemoteProgress() = runBlocking {
+        accounts.save(TrackService.ANILIST, AccountSession("ani", userName = "Alice"))
+        accounts.save(TrackService.MAL, AccountSession("mal", userName = "Bob"))
+        server.enqueue(MockResponse().setBody("""{"data":{"Media":{"id":42,"episodes":12,"mediaListEntry":{"progress":8,"status":"PAUSED"}}}}"""))
+        server.enqueue(MockResponse().setBody("""{"data":{}}"""))
+        anilist.syncWatch(42, 3, 12, "alice")
+        server.takeRequest()
+        val variables = JSONObject(server.takeRequest().body.readUtf8()).getJSONObject("variables")
+        assertEquals(8, variables.getInt("progress"))
+        assertEquals("CURRENT", variables.getString("status"))
+
+        server.enqueue(MockResponse().setBody("""{"id":52,"num_episodes":12,"my_list_status":{"num_episodes_watched":8,"status":"on_hold"}}"""))
+        server.enqueue(MockResponse().setBody("{}"))
+        mal.syncWatch(52, 3, 12, "bob")
+        assertEquals("/v2/anime/52?fields=my_list_status,num_episodes", server.takeRequest().path)
+        val form = ("https://form.test/?" + server.takeRequest().body.readUtf8()).toHttpUrl()
+        assertEquals("8", form.queryParameter("num_watched_episodes"))
+        assertEquals("watching", form.queryParameter("status"))
+    }
+
+    @Test
+    fun automaticSyncPreservesCompletedAndRewatchingLists() = runBlocking {
+        accounts.save(TrackService.ANILIST, AccountSession("ani", userName = "Alice"))
+        accounts.save(TrackService.MAL, AccountSession("mal", userName = "Bob"))
+        server.enqueue(MockResponse().setBody("""{"data":{"Media":{"id":42,"episodes":12,"mediaListEntry":{"progress":12,"status":"COMPLETED"}}}}"""))
+        anilist.syncWatch(42, 2, 12, "alice")
+        server.enqueue(MockResponse().setBody("""{"data":{"Media":{"id":42,"episodes":12,"mediaListEntry":{"progress":2,"status":"REPEATING"}}}}"""))
+        anilist.syncWatch(42, 3, 12, "alice")
+        server.enqueue(MockResponse().setBody("""{"id":52,"num_episodes":12,"my_list_status":{"num_episodes_watched":2,"status":"watching","is_rewatching":true}}"""))
+        mal.syncWatch(52, 3, 12, "bob")
+
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun automaticMalSyncRenewsAfterUnauthorizedAndMarksCompleted() = runBlocking {
+        accounts.save(TrackService.MAL, AccountSession("old", "refresh", userName = "Bob"))
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setBody(tokenResponse))
+        server.enqueue(MockResponse().setBody("""{"id":52,"num_episodes":12,"my_list_status":{"num_episodes_watched":11,"status":"watching"}}"""))
+        server.enqueue(MockResponse().setBody("{}"))
+
+        mal.syncWatch(52, 12, 12, "bob")
+
+        assertEquals("Bearer old", server.takeRequest().getHeader("Authorization"))
+        assertEquals("/token", server.takeRequest().path)
+        assertEquals("Bearer renewed", server.takeRequest().getHeader("Authorization"))
+        val update = server.takeRequest()
+        assertEquals("Bearer renewed", update.getHeader("Authorization"))
+        val form = ("https://form.test/?" + update.body.readUtf8()).toHttpUrl()
+        assertEquals("12", form.queryParameter("num_watched_episodes"))
+        assertEquals("completed", form.queryParameter("status"))
+    }
+
+    @Test
+    fun automaticSyncStopsIfTheAccountChangesDuringTheRead() = runBlocking {
+        accounts.save(TrackService.ANILIST, AccountSession("ani", userName = "Alice"))
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                accounts.save(TrackService.ANILIST, null)
+                return MockResponse().setBody("""{"data":{"Media":{"id":42,"episodes":12}}}""")
+            }
+        }
+
+        val failure = runCatching { anilist.syncWatch(42, 3, 12, "alice") }.exceptionOrNull()
+
+        assertEquals("Account changed.", failure?.message)
+        assertEquals(1, server.requestCount)
+        assertNull(accounts.session(TrackService.ANILIST))
+    }
+
     private val tokenResponse = """{"access_token":"renewed","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}"""
 }

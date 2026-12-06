@@ -32,6 +32,7 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     )
     private val _autoSkipOpenings = MutableStateFlow(prefs.getBoolean(KEY_SKIP_OPENINGS, true))
     private val _autoSkipEndings = MutableStateFlow(prefs.getBoolean(KEY_SKIP_ENDINGS, true))
+    private val _watchSyncEnabled = MutableStateFlow(prefs.getBoolean("watch_sync_enabled", true))
     private val _playbackRelayUrl =
         MutableStateFlow(activeRelayUrl)
     private val _playbackRelayToken =
@@ -53,6 +54,7 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     val audioPreference: StateFlow<AudioPreference> = _audioPreference.asStateFlow()
     val autoSkipOpenings: StateFlow<Boolean> = _autoSkipOpenings.asStateFlow()
     val autoSkipEndings: StateFlow<Boolean> = _autoSkipEndings.asStateFlow()
+    val watchSyncEnabled: StateFlow<Boolean> = _watchSyncEnabled.asStateFlow()
     val playbackRelayUrl: StateFlow<String> = _playbackRelayUrl.asStateFlow()
     val playbackRelayToken: StateFlow<String> = _playbackRelayToken.asStateFlow()
     val downloadFolderUri: StateFlow<String> = _downloadFolderUri.asStateFlow()
@@ -93,6 +95,11 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     fun setAutoSkipEndings(value: Boolean) {
         prefs.edit().putBoolean(KEY_SKIP_ENDINGS, value).apply()
         _autoSkipEndings.value = value
+    }
+
+    fun setWatchSyncEnabled(value: Boolean) {
+        prefs.edit().putBoolean("watch_sync_enabled", value).apply()
+        _watchSyncEnabled.value = value
     }
 
     fun setPlaybackRelay(url: String, token: String) {

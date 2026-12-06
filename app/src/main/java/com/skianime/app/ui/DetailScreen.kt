@@ -113,7 +113,7 @@ fun DetailScreen(
         EpisodeDownloads.enqueue(context, current, choice, folder)
         Toast.makeText(
             context,
-            "Episode ${choice.episode} added to downloads",
+            "${current.displayTitle} · episode ${choice.episode} added to downloads",
             Toast.LENGTH_SHORT
         ).show()
     }

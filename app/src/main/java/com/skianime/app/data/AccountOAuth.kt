@@ -38,14 +38,15 @@ class AccountOAuth(
         return base.toHttpUrl().newBuilder()
             .addQueryParameter("client_id", if (service == TrackService.ANILIST) ANILIST_CLIENT_ID else MAL_CLIENT_ID)
             .addQueryParameter("response_type", if (service == TrackService.ANILIST) "token" else "code")
-            .addQueryParameter("redirect_uri", if (service == TrackService.ANILIST) ANILIST_REDIRECT else MAL_REDIRECT)
             .addQueryParameter("state", login.state)
             .apply {
                 if (service == TrackService.MAL) {
+                    addQueryParameter("redirect_uri", MAL_REDIRECT)
                     // MAL currently supports only the plain PKCE challenge method.
                     addQueryParameter("code_challenge", login.verifier)
                     addQueryParameter("code_challenge_method", "plain")
                 }
+                // AniList's implicit flow uses its registered callback; redirect_uri can trigger unsupported_grant_type after login.
             }.build().toString()
     }
 

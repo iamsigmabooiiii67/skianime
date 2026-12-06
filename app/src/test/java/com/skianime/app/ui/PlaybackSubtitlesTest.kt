@@ -44,7 +44,7 @@ class PlaybackSubtitlesTest {
             playbackAudioLabel(AudioPreference.SUB, SubtitleType.SOFT, false, false)
         )
         assertEquals(
-            "Sub · Hardsub",
+            "Sub · Subtitle type unreported",
             playbackAudioLabel(AudioPreference.SUB, SubtitleType.UNKNOWN, false, true)
         )
         assertEquals(

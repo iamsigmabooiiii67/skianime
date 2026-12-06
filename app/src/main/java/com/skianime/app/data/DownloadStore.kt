@@ -23,7 +23,10 @@ data class EpisodeDownload(
     val source: EpisodeSources? = null,
     val message: String? = null,
     val skipIntervals: List<SkipInterval> = emptyList()
-)
+) {
+    val episodeLabel: String get() = "Episode $episode · ${audio.label} · $quality"
+    val displayLabel: String get() = "${anime.displayTitle} · $episodeLabel"
+}
 
 class DownloadStore(context: Context) {
     private val prefs = context.applicationContext

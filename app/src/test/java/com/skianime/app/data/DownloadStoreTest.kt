@@ -39,6 +39,9 @@ class DownloadStoreTest {
         val restored = requireNotNull(DownloadStore(context).get(entry.id))
 
         assertEquals(2, restored.episode)
+        assertEquals("Test", restored.anime.displayTitle)
+        assertEquals("Episode 2 · Sub · 720p", restored.episodeLabel)
+        assertEquals("Test · Episode 2 · Sub · 720p", restored.displayLabel)
         assertEquals(SubtitleType.HARD, restored.source?.subtitleType)
         assertEquals(intervals, restored.skipIntervals)
     }

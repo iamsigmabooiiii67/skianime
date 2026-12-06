@@ -79,7 +79,7 @@ The Android application registrations use these public Client IDs and callbacks:
 | AniList | `59042` | `com.skianime.app://oauth/anilist` |
 | MyAnimeList | `8b0acabb56e33ac1c5c7490345939b0f` | `com.skianime.app://oauth/mal` |
 
-AniList uses its mobile implicit flow. MAL uses an authorization code with a fresh PKCE verifier; MAL currently supports only the `plain` challenge method. Neither flow includes a client secret. Callbacks require the exact registered scheme, host, and path, plus matching single-use state from a request started within 15 minutes. Pending requests survive process restarts.
+AniList uses its mobile implicit flow with `client_id`, `response_type=token`, and a fresh `state`. The redirect comes from AniList's application registration; passing `redirect_uri` in the implicit authorization request can cause `unsupported_grant_type` after browser login. MAL uses an authorization code with an explicit redirect and a fresh PKCE verifier; MAL currently supports only the `plain` challenge method. Neither flow includes a client secret. Callbacks require the exact registered scheme, host, and path, plus matching single-use state from a request started within 15 minutes. Pending requests survive process restarts.
 
 Account tokens and pending sign-in credentials are encrypted with AES-GCM using a device-bound Android Keystore key and saved outside Android backups. Existing manually entered tokens migrate from general settings and their plaintext copies are removed. Disconnect removes the saved account from the device; access can also be revoked in the service's account settings. A pending sign-in or refresh cannot restore a disconnected account.
 

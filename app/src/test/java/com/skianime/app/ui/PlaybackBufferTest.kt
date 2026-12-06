@@ -1,0 +1,118 @@
+package com.skianime.app.ui
+
+import android.app.Application
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(UnstableApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], application = Application::class)
+class PlaybackBufferTest {
+    @Test
+    fun constrainedBufferStopsLoadingAtItsMemoryBudget() {
+        val control = playbackLoadControl(constrained = true)
+        control.onPrepared(PlayerId.UNSET)
+
+        assertTrue(control.shouldContinueLoading(parameters(10_000)))
+        repeat(12 * 1024 * 1024 / control.allocator.individualAllocationLength) { control.allocator.allocate() }
+        assertFalse(control.shouldContinueLoading(parameters(10_000)))
+        control.onReleased(PlayerId.UNSET)
+    }
+
+    @Test
+    fun largerDevicesCanBufferFurtherAndWaitAfterARebuffer() {
+        val control = playbackLoadControl(constrained = false)
+        control.onPrepared(PlayerId.UNSET)
+
+        assertTrue(control.shouldContinueLoading(parameters(10_000)))
+        assertTrue(control.shouldContinueLoading(parameters(60_000)))
+        assertFalse(control.shouldContinueLoading(parameters(90_000)))
+        assertFalse(control.shouldStartPlayback(parameters(2_499)))
+        assertTrue(control.shouldStartPlayback(parameters(2_500)))
+        assertFalse(control.shouldStartPlayback(parameters(4_999, rebuffering = true)))
+        assertTrue(control.shouldStartPlayback(parameters(5_000, rebuffering = true)))
+        control.onReleased(PlayerId.UNSET)
+    }
+
+    @Test
+    fun allowsSlowStartupThenRecoversTheRelay() {
+        val monitor = PlaybackStallMonitor()
+
+        assertFalse(monitor.update(0, Player.STATE_BUFFERING, true, false, true))
+        assertFalse(monitor.update(39_999, Player.STATE_BUFFERING, true, false, true))
+        assertTrue(monitor.update(40_000, Player.STATE_BUFFERING, true, false, true))
+    }
+
+    @Test
+    fun detectsStallsAfterTheFirstPicture() {
+        val monitor = PlaybackStallMonitor()
+
+        assertFalse(monitor.update(0, Player.STATE_READY, true, true, true))
+        assertFalse(monitor.update(1_000, Player.STATE_BUFFERING, true, true, true))
+        assertFalse(monitor.update(20_999, Player.STATE_BUFFERING, true, true, true))
+        assertTrue(monitor.update(21_000, Player.STATE_BUFFERING, true, true, true))
+    }
+
+    @Test
+    fun recoversRepeatedRelayBufferingWithinOneMinute() {
+        val monitor = PlaybackStallMonitor()
+
+        for (start in listOf(0L, 10_000L)) {
+            assertFalse(monitor.update(start, Player.STATE_BUFFERING, true, true, true))
+            assertFalse(monitor.update(start + 4_000, Player.STATE_READY, true, true, true))
+        }
+        assertFalse(monitor.update(20_000, Player.STATE_BUFFERING, true, true, true))
+        assertTrue(monitor.update(24_000, Player.STATE_READY, true, true, true))
+    }
+
+    @Test
+    fun shortBuffersAndOldBuffersDoNotTriggerRecovery() {
+        val monitor = PlaybackStallMonitor()
+
+        for (start in listOf(0L, 70_000L, 140_000L)) {
+            assertFalse(monitor.update(start, Player.STATE_BUFFERING, true, true, true))
+            assertFalse(monitor.update(start + 4_000, Player.STATE_READY, true, true, true))
+        }
+        for (start in listOf(150_000L, 155_000L, 160_000L)) {
+            assertFalse(monitor.update(start, Player.STATE_BUFFERING, true, true, true))
+            assertFalse(monitor.update(start + 2_000, Player.STATE_READY, true, true, true))
+        }
+    }
+
+    @Test
+    fun pauseAndEndResetTheStallTimer() {
+        val monitor = PlaybackStallMonitor()
+
+        assertFalse(monitor.update(0, Player.STATE_BUFFERING, true, true, false))
+        assertFalse(monitor.update(34_000, Player.STATE_BUFFERING, false, true, false))
+        assertFalse(monitor.update(80_000, Player.STATE_BUFFERING, true, true, false))
+        assertFalse(monitor.update(114_999, Player.STATE_BUFFERING, true, true, false))
+        assertTrue(monitor.update(115_000, Player.STATE_BUFFERING, true, true, false))
+        assertFalse(monitor.update(116_000, Player.STATE_ENDED, true, true, false))
+    }
+
+    @Test
+    fun readyWithoutAPictureStillTimesOut() {
+        val monitor = PlaybackStallMonitor()
+
+        assertFalse(monitor.update(0, Player.STATE_READY, true, false, false))
+        assertTrue(monitor.update(35_000, Player.STATE_READY, true, false, false))
+    }
+
+    private fun parameters(bufferMs: Long, rebuffering: Boolean = false) = LoadControl.Parameters(
+        PlayerId.UNSET, Timeline.EMPTY, MediaPeriodId("test"), 0, bufferMs * 1_000,
+        1f, true, rebuffering, C.TIME_UNSET
+    )
+}

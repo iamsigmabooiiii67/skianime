@@ -255,14 +255,14 @@ fun SettingsScreen(container: AppContainer, onOfflinePlay: (String) -> Unit = {}
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            "${download.anime.displayTitle} · episode ${download.episode} · ${download.audio.label}",
+                            "${download.anime.displayTitle}\n${download.episodeLabel}",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
                             when (download.state) {
-                                DownloadState.QUEUED -> "Queued"
-                                DownloadState.RUNNING -> "Downloading ${download.progress}% · ${formatBytes(download.bytes)}"
-                                DownloadState.COMPLETE -> "Downloaded · ${formatBytes(download.bytes)}"
+                                DownloadState.QUEUED -> "Queued: ${download.anime.displayTitle}, episode ${download.episode}"
+                                DownloadState.RUNNING -> "Downloading ${download.anime.displayTitle}, episode ${download.episode} · ${download.progress}% · ${formatBytes(download.bytes)}"
+                                DownloadState.COMPLETE -> "Downloaded ${download.anime.displayTitle}, episode ${download.episode} · ${formatBytes(download.bytes)}"
                                 DownloadState.FAILED -> download.message ?: "Download failed"
                                 DownloadState.CANCELLED -> "Cancelled"
                             },

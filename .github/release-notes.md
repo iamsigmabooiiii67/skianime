@@ -1,10 +1,14 @@
-Connect AniList and MyAnimeList directly from Settings through your browser. Sign in to your own account, approve access, and return to Skianime without registering an API application or copying tokens.
+Fix download identity, playback recovery, and account progress syncing.
 
-- Add Connect, Reconnect, and Disconnect controls with account validation, callback state checks, and MAL PKCE.
-- Encrypt account tokens with Android Keystore and exclude them from backups. Migrate existing tokens from general settings.
-- Renew MAL tokens automatically and retain manual token entry for TVs without a browser.
-- Preserve watched progress when changing list status. Marking Completed sets the episode count only when known.
-- Keep public anime browsing available when an account token expires.
-- Fix automatic source quality requests being rejected by the source server.
+- Show the anime title, episode number, Sub/Dub, and quality in the download list and notification. Download confirmation also names the anime and episode.
+- Fix AniList's post-login `unsupported_grant_type` error by using its registered implicit-flow callback. Keep callback state validation and MAL PKCE.
+- List source-server and built-in providers together. Clear failed cached streams and keep source/audio choices available after playback errors.
+- Buffer further ahead within device memory limits. Recover prolonged or repeated relay stalls, fall back to direct playback, and retain the playback position.
+- Preserve discovered soft subtitles and leave unknown subtitle types unreported.
+- Keep one Options menu in playback controls, including remote access on Android TV.
+- Queue Watching status and completed episode counts for connected AniList/MAL accounts. Retry network failures, renew MAL sessions, and preserve higher remote progress and completed/rewatching entries.
+- Add account logos, watch-sync controls, and Sync now. Minute-by-minute resume remains on the device.
 
-Android builds and tests run through GitHub Actions. Real browser authorization with the registered accounts still needs a device sign-in check.
+The GitHub Actions release gate runs regression tests, builds the APK, and checks its signature, ARMv7 support, Android TV metadata, and account callbacks before publication.
+
+Physical-device confirmation is still needed for AniList browser sign-in and TV playback. Stream availability depends on each provider; a successful live source-server stream has not been verified.
