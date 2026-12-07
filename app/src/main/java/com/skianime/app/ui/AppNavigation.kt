@@ -71,12 +71,13 @@ internal fun AppNavigation(route: String?, rail: Boolean, onNavigate: (String) -
         ) {
             BoxWithConstraints {
                 val compact = maxHeight < 400.dp
+                val showBrand = maxHeight >= 480.dp
                 Column(
                     modifier = Modifier.fillMaxSize().padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (maxHeight >= 480.dp) {
+                    if (showBrand) {
                         Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
                             Icon(
                                 painterResource(R.drawable.ic_brand_mark),
