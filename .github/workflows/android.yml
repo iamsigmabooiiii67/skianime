@@ -100,7 +100,7 @@ jobs:
             performance-results.json
           if-no-files-found: ignore
 
-      - name: Upload player UI checks and screenshots
+      - name: Upload app UI checks and screenshots
         if: always()
         uses: actions/upload-artifact@v5
         with:

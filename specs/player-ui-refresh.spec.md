@@ -1,4 +1,6 @@
-# Player UI refresh
+# Player and navigation preview
+
+Publication is on hold at the user's request. Build only with GitHub Actions on `player-ui-refresh`, verify and install the preview on the connected phone, then present it for approval. Do not advance `main` or publish a release until approval is given.
 
 The player used stock Android buttons, a solid bottom bar and a separate options dropdown. v0.9.24 replaces them with matching controls and a dark side panel suited to landscape playback.
 
@@ -8,14 +10,19 @@ Settings, subtitles, sources, quality and speed use a shared scrollable side pan
 
 Controller animations are enabled, progress can update every 33 ms, and Compose overlays use short fades. PiP still suppresses the controls. The standalone skip prompt appears while the native controls are hidden so the player does not show two skip buttons together.
 
+The bottom navigation is an inset dock with outlined icons, animated active tabs and labels for all five destinations. The side rail uses the same controls, a compact layout on short screens and the app mark on taller screens. Both use the selected app theme and keep visible D-pad focus borders. Existing tab state restoration and routes are preserved.
+
 ## Acceptance checks
 
 - [ ] Existing Android and backend regression suites pass through Actions.
 - [ ] Remote tests cover the subtitle shortcut during transitions, focus restoration, native seek buttons and short landscape sizing.
 - [ ] Emulator UI checks cover long-list scrolling, selected values, panel dismissal and D-pad navigation.
+- [ ] Navigation UI checks cover all five tabs in a narrow dock, compact rail focus and the light theme.
 - [ ] Inspect emulator screenshots from the player UI artifact.
 - [ ] Generate and package the Baseline Profile and retain startup/scroll measurements.
 - [ ] Verify APK signature, ARMv7 libraries, TV metadata, OAuth callbacks and release version.
-- [ ] Publish v0.9.24 through Actions and compare the final artifact, public APK and signing certificate.
+- [ ] Install and test the Actions preview on the connected phone.
+- [ ] Obtain user approval before publication.
+- [ ] After approval, publish v0.9.24 through Actions and compare the final artifact, public APK and signing certificate.
 
 Physical-device smoothness and TV focus still require device confirmation. Emulator measurements and screenshots are kept as CI evidence.

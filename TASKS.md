@@ -1,13 +1,18 @@
 # Current work
 
-## v0.9.24 player redesign
+## v0.9.24 player and navigation preview
+
+Release hold: the user requested approval before publication. Keep all builds on `player-ui-refresh`; do not advance `main`, create a release tag or publish a release until the user approves the preview.
 
 - [x] Replace stock player controls with rounded transport buttons, rose play/pause, a gradient scrim and a slim timeline.
 - [x] Enable controller transitions and press feedback, and update timeline progress more often.
 - [x] Add a direct subtitle shortcut and scrollable landscape settings panels for online and offline playback.
 - [x] Preserve remote focus paths, ten-second seeking, skip controls and PiP controller suppression.
+- [ ] Redesign the bottom navigation and side rail, including compact screens, both themes and TV focus.
 - [ ] Pass regression and emulator UI checks in Actions, inspect screenshots and verify the branch APK.
-- [ ] Publish through Actions and compare the released APK with the final artifact and previous signer.
+- [ ] Install the Actions preview APK over the existing app and test it on the connected Galaxy S24+.
+- [ ] Show the completed preview and obtain the user's release approval.
+- [ ] After approval, publish through Actions and compare the released APK with the final artifact and previous signer.
 
 ## v0.9.23 upgrade
 

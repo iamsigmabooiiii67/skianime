@@ -1,5 +1,7 @@
 A redesigned player with rounded controls, a rose play button and settings built for landscape screens.
 
+- Replace the standard bottom navigation and side rail with an inset dock, matching outlined icons, animated active tabs and visible TV focus borders.
+
 - Replace the stock transport buttons and solid black bar with matching controls over a subtle gradient.
 - Add larger play/pause and ten-second seek buttons, a slim timeline, readable timestamps and animated press feedback.
 - Animate controls as they appear and disappear, with more frequent timeline updates.
