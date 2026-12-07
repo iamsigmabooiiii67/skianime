@@ -38,6 +38,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import java.time.Duration
+import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -215,7 +216,12 @@ class RemotePlayerViewTest {
         val location = IntArray(2)
         options.getLocationOnScreen(location)
         assertTrue(location[0] >= 0 && location[0] + options.width <= view.width)
-        assertTrue(options.height >= 48 * view.resources.displayMetrics.density)
+        val targetSize = (48 * view.resources.displayMetrics.density).roundToInt()
+        assertTrue(
+            "Settings height=${options.height}, measured=${options.measuredHeight}, " +
+                "layout=${options.layoutParams.height}, required=$targetSize",
+            options.height >= targetSize
+        )
     }
 
     private fun press(key: Int) {

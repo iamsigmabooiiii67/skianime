@@ -1214,6 +1214,7 @@ private fun VideoPlayer(
                         android.graphics.Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE,
                         android.graphics.Color.BLACK, null))
                 }
+                view.setControllerAnimationEnabled(!inPip)
                 view.useController = !inPip
                 view.setControlsLocked(controlsLocked && !inPip)
                 if (inPip) view.hideController()
