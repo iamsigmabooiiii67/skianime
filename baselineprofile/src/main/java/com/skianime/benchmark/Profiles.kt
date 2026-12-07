@@ -2,8 +2,8 @@ package com.skianime.benchmark
 
 import android.content.ComponentName
 import android.content.Intent
-import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.BaselineProfileMode
+import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.StartupMode
@@ -12,6 +12,7 @@ import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.Until
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -35,8 +36,17 @@ private fun MacrobenchmarkScope.settings() {
 }
 
 private fun MacrobenchmarkScope.scroll() {
-    val x = device.displayWidth / 2
-    repeat(4) { device.swipe(x, device.displayHeight * 4 / 5, x, device.displayHeight / 3, 25) }
+    val content = requireNotNull(device.findObject(
+        By.pkg(APP).scrollable(true).hasDescendant(By.text("Appearance"))
+    )) { "Settings scroll container is missing" }
+    val bounds = content.visibleBounds
+    content.setGestureMargin(minOf(bounds.width(), bounds.height()) / 8)
+    repeat(2) { content.scroll(Direction.DOWN, 1f) }
+    assertTrue("Settings content did not scroll down",
+        device.wait(Until.gone(By.text("Appearance")), 5_000))
+    repeat(2) { content.scroll(Direction.UP, 1f) }
+    assertTrue("Settings content did not return to the top",
+        device.wait(Until.hasObject(By.text("Appearance")), 5_000))
     device.waitForIdle()
 }
 

@@ -8,6 +8,8 @@ UI checks keep the test APKs installed until screenshots have been copied. Gradl
 
 Run `47936951330` passed all 121 Android regression tests and retained screenshots, but showed Pixel Launcher ANR dialogs over the app during D-pad checks. The emulator now uses the API 34 AOSP image with a hardware keyboard and 4 GB RAM. D-pad tests dispatch keys to their Compose window, assert focus before activation and reject screenshots covered by a system error dialog.
 
+Run `47939391540` passed all seven UI checks, retained six clean screenshots, generated the Baseline Profile and assembled the APK. Both startup benchmarks passed. Its scroll trace recorded 104 touch callbacks and no RenderThread frames, while the startup trace recorded rendered frames. The scroll benchmark now targets the Settings scroll container and verifies that Appearance leaves the screen and returns after scrolling back up.
+
 The player used stock Android buttons, a solid bottom bar and a separate options dropdown. v0.9.24 replaces them with matching controls and a dark side panel suited to landscape playback.
 
 The transport keeps Media3's play/pause, rewind, forward and timeline IDs. The larger play button uses the app's rose accent; surrounding controls have rounded backgrounds, press feedback and visible TV focus outlines. A gradient keeps the controls readable without a solid bar. The timeline keeps AniSkip markers and ten-second remote increments.
@@ -20,11 +22,11 @@ The bottom navigation is an inset dock with outlined icons, animated active tabs
 
 ## Acceptance checks
 
-- [ ] Existing Android and backend regression suites pass through Actions.
-- [ ] Remote tests cover the subtitle shortcut during transitions, focus restoration, native seek buttons and short landscape sizing.
-- [ ] Emulator UI checks cover long-list scrolling, selected values, panel dismissal and D-pad navigation.
-- [ ] Navigation UI checks cover all five tabs in a narrow dock, compact rail focus and the light theme.
-- [ ] Inspect emulator screenshots from the player UI artifact.
+- [x] Existing Android and backend regression suites pass through Actions.
+- [x] Remote tests cover the subtitle shortcut during transitions, focus restoration, native seek buttons and short landscape sizing.
+- [x] Emulator UI checks cover long-list scrolling, selected values, panel dismissal and D-pad navigation.
+- [x] Navigation UI checks cover all five tabs in a narrow dock, compact rail focus and the light theme.
+- [x] Inspect emulator screenshots from the player UI artifact.
 - [ ] Generate and package the Baseline Profile and retain startup/scroll measurements.
 - [ ] Verify APK signature, ARMv7 libraries, TV metadata, OAuth callbacks and release version.
 - [ ] Install and test the Actions preview on the connected phone.

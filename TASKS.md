@@ -8,7 +8,7 @@ Release hold: the user requested approval before publication. Keep all builds on
 - [x] Enable controller transitions and press feedback, and update timeline progress more often.
 - [x] Add a direct subtitle shortcut and scrollable landscape settings panels for online and offline playback.
 - [x] Preserve remote focus paths, ten-second seeking, skip controls and PiP controller suppression.
-- [ ] Redesign the bottom navigation and side rail, including compact screens, both themes and TV focus.
+- [x] Redesign the bottom navigation and side rail, including compact screens, both themes and TV focus.
 - [ ] Pass regression and emulator UI checks in Actions, inspect screenshots and verify the branch APK.
 - [ ] Install the Actions preview APK over the existing app and test it on the connected Galaxy S24+.
 - [ ] Show the completed preview and obtain the user's release approval.
