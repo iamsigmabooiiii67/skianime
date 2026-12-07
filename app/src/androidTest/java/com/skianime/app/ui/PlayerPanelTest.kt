@@ -9,26 +9,35 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import com.skianime.app.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -90,15 +99,18 @@ class PlayerPanelTest {
         var selected = false
         rule.setContent {
             PlayerPanel("Video quality", onDismiss = {}) {
+                val input = LocalInputModeManager.current
+                LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
                 PlayerPanelRow("Auto", selected = true, onClick = { selected = true })
                 PlayerPanelRow("720p", onClick = {})
             }
         }
         rule.onNodeWithContentDescription("Close Video quality")
             .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        device.pressDPadDown()
-        device.pressDPadCenter()
+        rule.onNodeWithContentDescription("Close Video quality").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        rule.onNodeWithText("Auto").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
         rule.runOnIdle { assertTrue(selected) }
     }
 
@@ -155,6 +167,8 @@ class PlayerPanelTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val folder = File(instrumentation.targetContext.getExternalFilesDir(null), "player-ui")
         check(folder.isDirectory || folder.mkdirs())
-        assertTrue(UiDevice.getInstance(instrumentation).takeScreenshot(File(folder, name)))
+        val device = UiDevice.getInstance(instrumentation)
+        assertTrue(device.takeScreenshot(File(folder, name)))
+        assertFalse("A system error dialog is covering the preview", device.hasObject(By.res("android", "aerr_close")))
     }
 }

@@ -6,6 +6,8 @@ The replacement workflow is `.github/workflows/android-preview.yml`. It starts o
 
 UI checks keep the test APKs installed until screenshots have been copied. Gradle's default uninstall removed the app's external files after all seven UI tests passed in run `47935204246`, causing screenshot collection to fail.
 
+Run `47936951330` passed all 121 Android regression tests and retained screenshots, but showed Pixel Launcher ANR dialogs over the app during D-pad checks. The emulator now uses the API 34 AOSP image with a hardware keyboard and 4 GB RAM. D-pad tests dispatch keys to their Compose window, assert focus before activation and reject screenshots covered by a system error dialog.
+
 The player used stock Android buttons, a solid bottom bar and a separate options dropdown. v0.9.24 replaces them with matching controls and a dark side panel suited to landscape playback.
 
 The transport keeps Media3's play/pause, rewind, forward and timeline IDs. The larger play button uses the app's rose accent; surrounding controls have rounded backgrounds, press feedback and visible TV focus outlines. A gradient keeps the controls readable without a solid bar. The timeline keeps AniSkip markers and ten-second remote increments.

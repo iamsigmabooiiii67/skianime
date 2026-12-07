@@ -69,12 +69,14 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
+          # Pixel Launcher ANR dialogs stole focus during the headless UI checks.
+          target: default
           profile: pixel_6
           cores: 2
-          ram-size: 2048M
+          ram-size: 4096M
           disk-size: 4096M
           disable-animations: true
+          enable-hw-keyboard: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             bash scripts/check-ui.sh

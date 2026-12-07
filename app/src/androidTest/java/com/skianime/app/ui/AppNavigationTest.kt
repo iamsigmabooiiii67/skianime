@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -19,14 +20,18 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import com.skianime.app.data.ThemeMode
 import com.skianime.app.ui.theme.SkianimeTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -78,12 +83,9 @@ class AppNavigationTest {
             .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         rule.waitForIdle()
         rule.onNodeWithText("Settings").assertIsFocused()
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        device.pressDPadUp()
-        rule.waitForIdle()
+        rule.onNodeWithText("Settings").performKeyInput { pressKey(Key.DirectionUp) }
         rule.onNodeWithText("Search").assertIsFocused()
-        device.pressDPadCenter()
-        rule.waitForIdle()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
         rule.onNodeWithText("Search").assertIsSelected()
         assertEquals("search", route.value)
         screenshot("navigation-rail-dark.png")
@@ -107,6 +109,8 @@ class AppNavigationTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val folder = File(instrumentation.targetContext.getExternalFilesDir(null), "player-ui")
         check(folder.isDirectory || folder.mkdirs())
-        assertTrue(UiDevice.getInstance(instrumentation).takeScreenshot(File(folder, name)))
+        val device = UiDevice.getInstance(instrumentation)
+        assertTrue(device.takeScreenshot(File(folder, name)))
+        assertFalse("A system error dialog is covering the preview", device.hasObject(By.res("android", "aerr_close")))
     }
 }
