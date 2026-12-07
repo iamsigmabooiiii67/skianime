@@ -6,11 +6,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -62,6 +66,8 @@ class AppNavigationTest {
         rule.waitForIdle()
         val route = mutableStateOf("home")
         rule.setContent {
+            val input = LocalInputModeManager.current
+            LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
             SkianimeTheme(themeMode = ThemeMode.DARK) {
                 Box(Modifier.height(320.dp)) {
                     AppNavigation(route.value, rail = true, onNavigate = { route.value = it })
@@ -70,8 +76,12 @@ class AppNavigationTest {
         }
         rule.onNodeWithText("Settings").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Settings").assertIsFocused()
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         device.pressDPadUp()
+        rule.waitForIdle()
+        rule.onNodeWithText("Search").assertIsFocused()
         device.pressDPadCenter()
         rule.waitForIdle()
         rule.onNodeWithText("Search").assertIsSelected()
