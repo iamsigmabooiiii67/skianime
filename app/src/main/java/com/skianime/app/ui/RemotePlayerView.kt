@@ -20,20 +20,31 @@ internal class RemotePlayerView @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : PlayerView(context, attrs) {
     var onOptions: () -> Unit = {}
+    var onSubtitles: () -> Unit = {}
     var onSeek: (Int) -> Unit = {}
     var onSkipSegment: () -> Boolean = { false }
     private val isTv = context.isTelevision()
     private val handledKeys = mutableSetOf<Int>()
+    private var controlsLocked = false
 
     init {
         isFocusable = true
         isFocusableInTouchMode = true
-        setControllerAnimationEnabled(false)
+        setControllerAnimationEnabled(true)
         findViewById<View>(R.id.playback_options)?.setOnClickListener { onOptions() }
+        findViewById<View>(R.id.playback_subtitles)?.setOnClickListener { onSubtitles() }
         findViewById<View>(R.id.skip_segment)?.setOnClickListener { onSkipSegment() }
         findViewById<SkipTimeBar>(
             androidx.media3.ui.R.id.exo_progress
         )?.setKeyTimeIncrement(SEEK_INCREMENT_MS)
+    }
+
+    fun setControlsLocked(locked: Boolean) {
+        if (controlsLocked == locked) return
+        controllerShowTimeoutMs = if (locked) 0 else 4000
+        if (locked) showController()
+        if (controlsLocked && !locked && isTv && useController) focusControl(R.id.playback_options)
+        controlsLocked = locked
     }
 
     override fun onAttachedToWindow() {
@@ -70,7 +81,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
     private fun handleRemoteKey(event: KeyEvent): Boolean {
         val current = player ?: return false
         val progressFocused = findFocus()?.id == androidx.media3.ui.R.id.exo_progress
-        val directControl = !isControllerFullyVisible || isFocused || progressFocused
+        val directControl = isFocused || progressFocused || findFocus()?.isShown != true
         return when (event.keyCode) {
             KeyEvent.KEYCODE_MEDIA_REWIND -> seek(current, -1)
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seek(current, 1)
@@ -126,7 +137,8 @@ internal class RemotePlayerView @JvmOverloads constructor(
                 val skipVisible = findViewById<View>(R.id.skip_segment)?.visibility == View.VISIBLE
                 if (skipVisible) R.id.skip_segment else R.id.playback_options
             }
-            down || focused == R.id.playback_options || focused == R.id.skip_segment -> {
+            down || focused == R.id.playback_options || focused == R.id.playback_subtitles ||
+                focused == R.id.skip_segment -> {
                 androidx.media3.ui.R.id.exo_progress
             }
             else -> androidx.media3.ui.R.id.exo_play_pause

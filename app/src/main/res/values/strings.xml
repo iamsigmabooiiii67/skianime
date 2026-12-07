@@ -3,5 +3,6 @@
     <string name="app_name">skianime</string>
     <string name="skip_opening">Skip opening</string>
     <string name="skip_ending">Skip ending</string>
-    <string name="playback_options">Options</string>
+    <string name="playback_options">Playback settings</string>
+    <string name="playback_subtitles">Subtitles</string>
 </resources>

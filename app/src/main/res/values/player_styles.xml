@@ -1,0 +1,29 @@
+<resources>
+    <style name="PlayerControl">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:background">@drawable/player_control_background</item>
+        <item name="android:padding">13dp</item>
+        <item name="android:tint">@color/player_text</item>
+        <item name="android:focusable">true</item>
+        <item name="android:stateListAnimator">@animator/player_control_press</item>
+        <item name="android:nextFocusUp">@id/exo_progress</item>
+    </style>
+    <style name="PlayerControl.Seek">
+        <item name="android:layout_width">56dp</item>
+        <item name="android:layout_height">56dp</item>
+        <item name="android:padding">13dp</item>
+        <item name="android:nextFocusDown">@id/exo_progress</item>
+        <item name="android:nextFocusUp">@id/exo_play_pause</item>
+    </style>
+    <style name="PlayerTime">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/player_text</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+    </style>
+</resources>

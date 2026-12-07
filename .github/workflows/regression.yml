@@ -2,7 +2,7 @@ name: Regression
 
 on:
   push:
-    branches: [playback-download-upgrade]
+    branches: [playback-download-upgrade, player-ui-refresh]
   pull_request:
   workflow_dispatch:
 

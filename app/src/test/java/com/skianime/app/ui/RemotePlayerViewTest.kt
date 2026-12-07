@@ -21,6 +21,7 @@ import com.skianime.app.R
 import com.skianime.app.data.SkipInterval
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -33,8 +34,10 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 @OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -154,6 +157,65 @@ class RemotePlayerViewTest {
         assertEquals(R.id.playback_options, view.findFocus()?.id)
         press(KeyEvent.KEYCODE_DPAD_UP)
         assertEquals(androidx.media3.ui.R.id.exo_progress, view.findFocus()?.id)
+    }
+
+    @Test
+    fun subtitleShortcutWorksWhileTheControllerIsAnimating() {
+        var opened = 0
+        view.onSubtitles = { opened++ }
+        view.hideController()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        view.showController()
+        assertFalse(view.isControllerFullyVisible)
+        val subtitles = view.findViewById<View>(R.id.playback_subtitles)
+        assertTrue(subtitles.requestFocus())
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(1, opened)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(androidx.media3.ui.R.id.exo_progress, view.findFocus()?.id)
+    }
+
+    @Test
+    fun closingSettingsRestoresRemoteFocusAndTheHideTimeout() {
+        view.setControlsLocked(true)
+        assertEquals(0, view.controllerShowTimeoutMs)
+        view.requestFocus()
+        view.setControlsLocked(false)
+        assertEquals(4000, view.controllerShowTimeoutMs)
+        assertEquals(R.id.playback_options, view.findFocus()?.id)
+        var opened = 0
+        view.onOptions = { opened++ }
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun nativeSeekButtonsKeepTheTenSecondIncrement() {
+        assertTrue(view.findViewById<View>(androidx.media3.ui.R.id.exo_rew).performClick())
+        verify(player).seekBack()
+        assertTrue(view.findViewById<View>(androidx.media3.ui.R.id.exo_ffwd).performClick())
+        verify(player).seekForward()
+    }
+
+    @Test
+    @Config(qualifiers = "land-hdpi")
+    fun controlsStayInsideAShortLandscapeScreen() {
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(960, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY)
+        )
+        view.layout(0, 0, 960, 480)
+        view.setActiveSkip(SkipInterval("op", 10.0, 90.0))
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(960, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY)
+        )
+        view.layout(0, 0, 960, 480)
+        val options = view.findViewById<View>(R.id.playback_options)
+        val location = IntArray(2)
+        options.getLocationOnScreen(location)
+        assertTrue(location[0] >= 0 && location[0] + options.width <= view.width)
+        assertTrue(options.height >= 48 * view.resources.displayMetrics.density)
     }
 
     private fun press(key: Int) {

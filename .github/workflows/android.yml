@@ -82,6 +82,8 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
+            ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace
+            adb pull /sdcard/Android/data/com.skianime.app/files/player-ui player-ui-screenshots
             ./gradlew :app:generateReleaseBaselineProfile --no-daemon --stacktrace
             ./gradlew :app:assembleRelease :baselineprofile:connectedBenchmarkReleaseAndroidTest -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY --no-daemon --stacktrace
             python3 scripts/check-performance.py
@@ -96,6 +98,17 @@ jobs:
             app/build/outputs/mapping/release/
             baselineprofile/build/outputs/
             performance-results.json
+          if-no-files-found: ignore
+
+      - name: Upload player UI checks and screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: player-ui-checks
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+            player-ui-screenshots/
           if-no-files-found: ignore
 
       - name: Verify release APK
@@ -150,7 +163,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.name }}
-          name: Skianime v${{ steps.version.outputs.name }} - Faster sources and playback recovery
+          name: Skianime v${{ steps.version.outputs.name }} - Redesigned player
           target_commitish: ${{ github.sha }}
           body_path: .github/release-notes.md
           fail_on_unmatched_files: true

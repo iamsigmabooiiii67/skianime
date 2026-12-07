@@ -18,30 +18,24 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,17 +43,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +71,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -91,43 +81,40 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.CaptionStyleCompat
-import com.skianime.app.data.preferredSubtitle
-import java.util.concurrent.atomic.AtomicLong
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.CancellationException
 import com.skianime.app.AppContainer
 import com.skianime.app.MainActivity
 import com.skianime.app.R
-import com.skianime.app.isTelevision
 import com.skianime.app.data.Anime
 import com.skianime.app.data.AudioPreference
 import com.skianime.app.data.EpisodeSources
 import com.skianime.app.data.PlaybackKind
 import com.skianime.app.data.ProbeState
+import com.skianime.app.data.SOURCE_PROXY_USER_AGENT
 import com.skianime.app.data.SkipInterval
 import com.skianime.app.data.SourceStatus
 import com.skianime.app.data.Subtitle
 import com.skianime.app.data.SubtitleType
-import com.skianime.app.data.SOURCE_PROXY_USER_AGENT
 import com.skianime.app.data.mediaRelayUrl
-
+import com.skianime.app.data.preferredSubtitle
+import com.skianime.app.isTelevision
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicLong
 
 private val PLAYBACK_SPEEDS = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 private const val WATCH_SYNC_COMPLETION_FRACTION = 0.9
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
@@ -347,6 +334,7 @@ fun PlayerScreen(
                         selectedVideoQualityId = selectedVideoQualityId,
                         onVideoQualitiesChanged = { videoQualities = it },
                         onPlaybackOptions = { showControlsMenu = true },
+                        onPlaybackSubtitles = { showSubtitleSheet = true },
                         controlsLocked = showControlsMenu || showSourceSheet || showSubtitleSheet ||
                             showQualitySheet || showSpeedSheet,
                         onSubtitleTracksChanged = { available, known ->
@@ -458,8 +446,8 @@ fun PlayerScreen(
         AnimatedVisibility(
             visible = (context.findActivity() as? MainActivity)?.pipMode != true &&
                 (controlsVisible || sources?.kind == PlaybackKind.EMBED),
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Box(
@@ -554,37 +542,39 @@ fun PlayerScreen(
     }
 
     val directPlayback = sources?.kind == PlaybackKind.HLS || sources?.kind == PlaybackKind.PROGRESSIVE
-    DropdownMenu(expanded = showControlsMenu, onDismissRequest = { showControlsMenu = false }) {
-        DropdownMenuItem(
-            text = { Text(if (audioPreference == AudioPreference.SUB) "Switch to Dub" else "Switch to Sub") },
-            onClick = {
-                showControlsMenu = false
-                container.settings.setAudioPreference(
-                    if (audioPreference == AudioPreference.SUB) AudioPreference.DUB else AudioPreference.SUB
+    if (showControlsMenu) {
+        PlayerPanel("Playback settings", onDismiss = { showControlsMenu = false }) {
+            if (directPlayback) {
+                PlayerPanelRow(
+                    label = "Subtitles",
+                    detail = selectedSubtitle?.label ?: if (sources?.subtitleType == SubtitleType.HARD) "Hardsub" else "Off",
+                    onClick = { showControlsMenu = false; showSubtitleSheet = true }
                 )
-            }
-        )
-        DropdownMenuItem(
-            text = { Text("Sources") },
-            onClick = { showControlsMenu = false; showSourceSheet = true }
-        )
-        if (directPlayback) {
-            DropdownMenuItem(
-                text = { Text("Playback speed · ${speedLabel(PLAYBACK_SPEEDS[speedIndex])}") },
-                onClick = { showControlsMenu = false; showSpeedSheet = true }
-            )
-            if (videoQualities.size > 1) {
-                DropdownMenuItem(
-                    text = {
-                        val label = videoQualities.firstOrNull { it.id == selectedVideoQualityId }?.label ?: "Auto"
-                        Text("Video quality · $label")
-                    },
+                PlayerPanelRow(
+                    label = "Video quality",
+                    detail = videoQualities.firstOrNull { it.id == selectedVideoQualityId }?.label ?: "Auto",
                     onClick = { showControlsMenu = false; showQualitySheet = true }
                 )
+                PlayerPanelRow(
+                    label = "Playback speed",
+                    detail = speedLabel(PLAYBACK_SPEEDS[speedIndex]),
+                    onClick = { showControlsMenu = false; showSpeedSheet = true }
+                )
             }
-            DropdownMenuItem(
-                text = { Text("Subtitles") },
-                onClick = { showControlsMenu = false; showSubtitleSheet = true }
+            PlayerPanelRow(
+                label = "Sources",
+                detail = container.repo.sourceName(sources?.provider),
+                onClick = { showControlsMenu = false; showSourceSheet = true }
+            )
+            PlayerPanelRow(
+                label = "Audio",
+                detail = "${audioPreference.label} · tap to switch to ${if (audioPreference == AudioPreference.SUB) "Dub" else "Sub"}",
+                onClick = {
+                    showControlsMenu = false
+                    container.settings.setAudioPreference(
+                        if (audioPreference == AudioPreference.SUB) AudioPreference.DUB else AudioPreference.SUB
+                    )
+                }
             )
         }
     }
@@ -686,10 +676,13 @@ fun OfflinePlayerScreen(
             var subtitleSelectionMade by remember(source) { mutableStateOf(false) }
             var tracksKnown by remember(source) { mutableStateOf(false) }
             var showSubtitles by remember(source) { mutableStateOf(false) }
+            var showOptions by remember(source) { mutableStateOf(false) }
+            var showSpeed by remember(source) { mutableStateOf(false) }
+            var speed by remember(source) { mutableStateOf(1f) }
             VideoPlayer(
                 sources = source,
                 selectedSubtitle = selectedSubtitle,
-                playbackSpeed = 1f,
+                playbackSpeed = speed,
                 selectedVideoQualityId = null,
                 onVideoQualitiesChanged = {},
                 relayUrl = "",
@@ -700,8 +693,9 @@ fun OfflinePlayerScreen(
                 resumePositionMs = container.watch.resumePosition(entry.anime.id, entry.episode),
                 restartToken = 0,
                 onControlsVisible = { controlsVisible = it },
-                onPlaybackOptions = { showSubtitles = true },
-                controlsLocked = showSubtitles,
+                onPlaybackOptions = { showOptions = true },
+                onPlaybackSubtitles = { showSubtitles = true },
+                controlsLocked = showOptions || showSubtitles || showSpeed,
                 onSubtitleTracksChanged = { available, known ->
                     subtitles = available
                     tracksKnown = known
@@ -723,6 +717,32 @@ fun OfflinePlayerScreen(
                 onError = { message, _ -> playbackError = message },
                 modifier = Modifier.fillMaxSize()
             )
+            if (showOptions) {
+                PlayerPanel("Playback settings", onDismiss = { showOptions = false }) {
+                    PlayerPanelRow("Subtitles", selectedSubtitle?.label ?: "Off", onClick = {
+                        showOptions = false
+                        showSubtitles = true
+                    })
+                    PlayerPanelRow("Playback speed", speedLabel(speed), onClick = {
+                        showOptions = false
+                        showSpeed = true
+                    })
+                    Text(
+                        "Playing a downloaded episode",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(8.dp)
+                    )
+                }
+            }
+            if (showSpeed) {
+                PlaybackSpeedSheet(
+                    speeds = PLAYBACK_SPEEDS.toList(),
+                    selected = speed,
+                    onSelect = { speed = it; showSpeed = false },
+                    onDismiss = { showSpeed = false }
+                )
+            }
             if (showSubtitles) {
                 SubtitleSheet(
                     subtitles = subtitles,
@@ -739,22 +759,48 @@ fun OfflinePlayerScreen(
                     onDismiss = { showSubtitles = false }
                 )
             }
-            if (controlsVisible && (LocalContext.current.findActivity() as? MainActivity)?.pipMode != true) {
+            AnimatedVisibility(
+                visible = controlsVisible && (LocalContext.current.findActivity() as? MainActivity)?.pipMode != true,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier.align(Alignment.TopStart)
+            ) {
                 Row(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
                         .statusBarsPadding()
                         .padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(onClick = onBack) { Text("Back") }
-                    Text(
-                        "${entry.anime.displayTitle} · episode ${entry.episode} · offline",
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Surface(
+                        onClick = onBack,
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            entry.anime.displayTitle,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            "Episode ${entry.episode} · Offline",
+                            color = Color.White.copy(alpha = 0.68f),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
             }
             playbackError?.let {
@@ -849,6 +895,7 @@ private fun VideoPlayer(
     onFinished: () -> Unit,
     onError: (String, Long) -> Unit,
     onPlaybackOptions: (() -> Unit)? = null,
+    onPlaybackSubtitles: (() -> Unit)? = null,
     onReduceQuality: () -> Unit = {},
     controlsLocked: Boolean = false,
     onSubtitleTracksChanged: (List<Subtitle>, Boolean) -> Unit = { _, _ -> },
@@ -1151,8 +1198,9 @@ private fun VideoPlayer(
                     controllerHideOnTouch = true
                     setControllerVisibilityListener(
                         PlayerView.ControllerVisibilityListener { visibility ->
-                            nativeControlsVisible = visibility == View.VISIBLE
-                            currentOnControlsVisible(visibility == View.VISIBLE)
+                            val visible = visibility == View.VISIBLE && isControllerFullyVisible
+                            nativeControlsVisible = visible
+                            currentOnControlsVisible(visible)
                         }
                     )
                 }
@@ -1167,13 +1215,14 @@ private fun VideoPlayer(
                         android.graphics.Color.BLACK, null))
                 }
                 view.useController = !inPip
+                view.setControlsLocked(controlsLocked && !inPip)
                 if (inPip) view.hideController()
-                val timeout = if (controlsLocked) 0 else 4000
-                if (view.controllerShowTimeoutMs != timeout) view.controllerShowTimeoutMs = timeout
-                if (controlsLocked && !inPip && !view.isControllerFullyVisible) view.showController()
                 view.setSkipIntervals(skipIntervals)
                 view.setActiveSkip(activeSkip?.takeUnless { "${it.type}:${it.startSeconds}" in skippedSegments })
                 view.onOptions = { onPlaybackOptions?.invoke() }
+                view.onSubtitles = { onPlaybackSubtitles?.invoke() }
+                view.findViewById<View>(R.id.playback_subtitles)?.visibility =
+                    if (onPlaybackSubtitles == null) View.GONE else View.VISIBLE
                 view.findViewById<View>(R.id.playback_options)?.visibility =
                     if (onPlaybackOptions == null) View.GONE else View.VISIBLE
                 view.onSeek = { direction ->
@@ -1193,9 +1242,13 @@ private fun VideoPlayer(
             modifier = Modifier.fillMaxSize()
         )
 
-        if (!inPip && nativeControlsVisible && skipIntervals.isNotEmpty()) {
+        AnimatedVisibility(
+            visible = !inPip && nativeControlsVisible && skipIntervals.isNotEmpty(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 96.dp)
+        ) {
             Row(
-                modifier = Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 skipIntervals.forEach { interval ->
@@ -1208,7 +1261,7 @@ private fun VideoPlayer(
             }
         }
 
-        activeSkip?.takeUnless { context.isTelevision() || inPip }?.let { interval ->
+        activeSkip?.takeUnless { context.isTelevision() || inPip || nativeControlsVisible }?.let { interval ->
             val skipKey = "${interval.type}:${interval.startSeconds}"
             if (skipKey !in skippedSegments) {
                 Button(
@@ -1348,7 +1401,6 @@ private fun applyAudioSelection(player: ExoPlayer, audio: AudioPreference?) {
     player.trackSelectionParameters = builder.build()
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SourceSheet(
     statuses: List<SourceStatus>,
@@ -1356,43 +1408,23 @@ private fun SourceSheet(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(bottom = 16.dp)
-        ) {
-            item {
-                Text(
-                    text = "Sources",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
-                )
-            }
-            item {
-                Text(
-                    text = "Times show how long each source took to hand back a stream.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
-                )
-            }
-            items(statuses, key = { it.option.id }) { status ->
-                SourceRow(
-                    status = status,
-                    playing = status.option.id == current,
-                    onClick = { onSelect(status.option.id) }
-                )
-            }
+    PlayerPanel("Sources", onDismiss) {
+        Text(
+            text = "Times show how long each source took to return a stream.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+        statuses.forEach { status ->
+            SourceRow(
+                status = status,
+                playing = status.option.id == current,
+                onClick = { onSelect(status.option.id) }
+            )
         }
     }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QualitySheet(
     qualities: List<VideoQualityOption>,
@@ -1400,30 +1432,11 @@ private fun QualitySheet(
     onSelect: (String?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(bottom = 16.dp)
-        ) {
-            item {
-                Text(
-                    text = "Video quality",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
-                )
-            }
-            item {
-                QualityRow("Auto", selected = selectedId == null) { onSelect(null) }
-            }
-            items(qualities, key = { it.id }) { quality ->
-                QualityRow(quality.label, selected = selectedId == quality.id) {
-                    onSelect(quality.id)
-                }
+    PlayerPanel("Video quality", onDismiss) {
+        QualityRow("Auto", selected = selectedId == null) { onSelect(null) }
+        qualities.forEach { quality ->
+            QualityRow(quality.label, selected = selectedId == quality.id) {
+                onSelect(quality.id)
             }
         }
     }
@@ -1431,30 +1444,9 @@ private fun QualitySheet(
 
 @Composable
 private fun QualityRow(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer
-        else Color.Transparent,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            if (selected) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
-    }
+    PlayerPanelRow(label = label, selected = selected, onClick = onClick)
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlaybackSpeedSheet(
     speeds: List<Float>,
@@ -1462,50 +1454,27 @@ private fun PlaybackSpeedSheet(
     onSelect: (Float) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 16.dp)
-        ) {
-            Text(
-                text = "Playback speed",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+    PlayerPanel("Playback speed", onDismiss) {
+        speeds.forEach { speed ->
+            QualityRow(
+                label = speedLabel(speed),
+                selected = speed == selected,
+                onClick = { onSelect(speed) }
             )
-            speeds.forEach { speed ->
-                QualityRow(
-                    label = speedLabel(speed),
-                    selected = speed == selected,
-                    onClick = { onSelect(speed) }
-                )
-            }
         }
     }
 }
 
 @Composable
 private fun SourceRow(status: SourceStatus, playing: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+    PlayerPanelRow(
+        label = status.option.name,
+        detail = status.option.note,
+        selected = playing,
+        onClick = onClick
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(status.option.name, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                status.option.note,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        when (status.state) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            when (status.state) {
             ProbeState.CHECKING -> CircularProgressIndicator(
                 modifier = Modifier.size(16.dp),
                 strokeWidth = 2.dp
@@ -1523,7 +1492,7 @@ private fun SourceRow(status: SourceStatus, playing: Boolean, onClick: () -> Uni
                 color = MaterialTheme.colorScheme.error,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 190.dp)
+                modifier = Modifier.widthIn(max = 112.dp)
             )
 
             ProbeState.READY -> {
@@ -1540,19 +1509,19 @@ private fun SourceRow(status: SourceStatus, playing: Boolean, onClick: () -> Uni
                 )
             }
         }
-        if (playing) {
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                Icons.Default.Check,
-                contentDescription = "Playing",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
+            if (playing) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = "Playing",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SubtitleSheet(
     subtitles: List<Subtitle>,
@@ -1565,40 +1534,26 @@ private fun SubtitleSheet(
     val context = LocalContext.current
     val settings = remember(context) { (context.applicationContext as com.skianime.app.SkianimeApp).container.settings }
     val prefs by settings.subtitles.collectAsStateWithLifecycle()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(bottom = 16.dp)
-        ) {
-            Text(
-                text = "Subtitles",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
-            )
+    PlayerPanel("Subtitles", onDismiss) {
             val label = playbackAudioLabel(AudioPreference.SUB, subtitleType, subtitles.isNotEmpty(), tracksKnown)
-            Text(label, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Size", modifier = Modifier.weight(1f))
                 TextButton(onClick = { settings.setSubtitles(prefs.copy(scale = prefs.scale - 0.1f)) }) { Text("Smaller") }
                 Text("${(prefs.scale * 100).toInt()}%")
                 TextButton(onClick = { settings.setSubtitles(prefs.copy(scale = prefs.scale + 0.1f)) }) { Text("Larger") }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Dark background", modifier = Modifier.weight(1f))
                 Switch(checked = prefs.background, onCheckedChange = { settings.setSubtitles(prefs.copy(background = it)) })
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Timing", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { settings.setSubtitles(prefs.copy(offsetMs = prefs.offsetMs - 250)) }) { Text("Earlier") }
                 Text("${prefs.offsetMs / 1000.0}s", modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 TextButton(onClick = { settings.setSubtitles(prefs.copy(offsetMs = prefs.offsetMs + 250)) }) { Text("Later") }
-                TextButton(onClick = { settings.setSubtitles(prefs.copy(offsetMs = 0)) }) { Text("Reset") }
             }
+            TextButton(onClick = { settings.setSubtitles(prefs.copy(offsetMs = 0)) }) { Text("Reset timing") }
             if (subtitles.isNotEmpty()) {
                 SubtitleRow("Off", detail = "Disable soft subtitles", selected = selected == null) {
                     onSelect(null)
@@ -1607,7 +1562,7 @@ private fun SubtitleSheet(
             if (subtitles.isEmpty() && label.endsWith(SubtitleType.HARD.label)) {
                 Text(
                     "Hardsubs are part of the video and cannot be switched off.",
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
                 )
             }
             subtitles.forEach { subtitle ->
@@ -1620,11 +1575,9 @@ private fun SubtitleSheet(
                     selected = selected == subtitle
                 ) { onSelect(subtitle) }
             }
-        }
     }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SubtitleRow(
     label: String,
@@ -1632,38 +1585,7 @@ private fun SubtitleRow(
     detail: String? = null,
     onClick: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer
-        else Color.Transparent,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                if (detail != null) {
-                    Text(
-                        text = detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            if (selected) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-    }
+    PlayerPanelRow(label = label, detail = detail, selected = selected, onClick = onClick)
 }
 
 @Composable

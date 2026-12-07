@@ -5,4 +5,9 @@
     android:layout_height="match_parent"
     android:focusable="true"
     android:focusableInTouchMode="true"
-    app:controller_layout_id="@layout/playback_controls" />
+    app:controller_layout_id="@layout/playback_controls"
+    app:play_icon="@drawable/ic_player_play"
+    app:pause_icon="@drawable/ic_player_pause"
+    app:rewind_icon="@drawable/ic_player_rewind"
+    app:fastforward_icon="@drawable/ic_player_forward"
+    app:time_bar_min_update_interval="33" />

@@ -1,5 +1,14 @@
 # Current work
 
+## v0.9.24 player redesign
+
+- [x] Replace stock player controls with rounded transport buttons, rose play/pause, a gradient scrim and a slim timeline.
+- [x] Enable controller transitions and press feedback, and update timeline progress more often.
+- [x] Add a direct subtitle shortcut and scrollable landscape settings panels for online and offline playback.
+- [x] Preserve remote focus paths, ten-second seeking, skip controls and PiP controller suppression.
+- [ ] Pass regression and emulator UI checks in Actions, inspect screenshots and verify the branch APK.
+- [ ] Publish through Actions and compare the released APK with the final artifact and previous signer.
+
 ## v0.9.23 upgrade
 
 - [x] Publish v0.9.22 startup, provider-health, route-selection and bounded-cache fixes; verify its APK and unchanged signer.

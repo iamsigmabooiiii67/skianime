@@ -1,3 +1,7 @@
 <resources>
     <color name="ic_launcher_background">#FF6E9C</color>
+    <color name="player_accent">#FF6E9C</color>
+    <color name="player_on_accent">#300D1B</color>
+    <color name="player_text">#FFF5F8</color>
+    <color name="player_text_muted">#BFD0C4CB</color>
 </resources>

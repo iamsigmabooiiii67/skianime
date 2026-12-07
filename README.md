@@ -28,10 +28,11 @@ Episode playback and downloads first resolve sources through `https://api.banime
 - Source resolution through the server, with eight built-in providers as fallback
 - Source picker loaded from the server's provider catalog, with resolution timing
 - HLS and MP4 playback with ExoPlayer, including a subtitle picker
+- Rounded player controls, animated transitions, a slim timeline and a landscape settings panel
 - Built-in media relay for playlists, segments, and byte-range requests, with direct fallback
 - Video quality selection when a stream provides multiple resolutions
 - Double-tap five-second seeking and right-side press-and-hold 2x playback
-- TV remote seeking in ten-second steps, play/pause, and focusable skip and Options controls
+- TV remote seeking in ten-second steps, play/pause, and focusable skip, subtitle and Settings controls
 - Hardsub/Softsub labels and selection of embedded or external subtitle tracks
 - Intro and outro ranges drawn on the playback timeline when AniSkip timings are available
 - Sub and dub switching from the player or Settings
