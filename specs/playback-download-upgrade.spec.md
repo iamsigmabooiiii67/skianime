@@ -30,7 +30,7 @@ Network failures shall preserve resumable state and retry with backoff. Changed 
 - [x] Pairing backend, app flow, deployment and live verification
 - [x] PiP and media controls implemented; physical-device confirmation pending
 - [x] R8, generated Baseline Profile and measured Actions checks (run `47716630887`)
-- [ ] Full regression suite and verified Actions release
+- [x] Full regression suite and verified Actions release (v0.9.23, run `47718617612`)
 
 Physical TV/ARMv7 playback and performance still require device confirmation.
 
@@ -41,3 +41,13 @@ The final deployment comparison matched all 35 JavaScript source, script and tes
 The first profile run, `47714484519`, generated app profile rules and R8 output, but the repeated scroll benchmark failed after restoring the previous Settings scroll position. Commit `18ebb25` resets the benchmark task before each launch. Replacement Actions run `47716630887` passed the full regression, profile-generation, startup/scroll measurement and APK gates. Its 3,392,917-byte APK includes compiled profile data and metadata, ARMv7 libraries, TV launch metadata and account callbacks. It is not debuggable and retains the previous signing certificate.
 
 v0.9.22 was published by Actions run 47712006654 from 22bb4fb0d33008548e31109f9d44143937646c5d. Its published APK matches the final CI artifact byte for byte: SHA-256 `89dfd63ad95ddb7a53c7a82edbb110f2f9e74534138e7f1ae6f2c8c97169ad28`. The signing certificate SHA-256 remains `0eb25f4daac4b6d7625882e7fedab303c60b4ddf23390d03358f13d9422b6e35`.
+
+## v0.9.23 release evidence
+
+Actions run `47718617612` published v0.9.23 on December 7, 2026 from `bbd8dd021cd64361f3adaddd8e3641c8594aab18`. The final run passed all 117 Android tests with no failures or skips, all 43 backend tests, profile generation, five iterations of each benchmark and all APK checks. The release tag resolves to the tested commit.
+
+The published 3,392,917-byte APK matches the final CI APK byte for byte and GitHub's asset digest: SHA-256 `30f40126444d07aa45d990cc44509893af319a6c1fcb0a0eaaf52419abaf0f63`. Its signing certificate matches v0.9.22. The APK has ARMv7 libraries, optional touch input, the TV launcher, both OAuth callbacks and PiP metadata, and is not debuggable. It packages `baseline.prof` (11,454 bytes) and `baseline.profm` (428 bytes). The generated text profile contains 1,234 app rules. R8 mapping was retained in the performance artifact.
+
+The final API 34 x86_64 Actions emulator recorded median cold startup of 1,115.80 ms with the profile and 1,173.69 ms without it, with five iterations each. Five Settings scroll iterations recorded 480 frames: CPU frame duration P50 50.50 ms and P95 92.14 ms; frame overrun P50 46.49 ms and P95 110.69 ms. The archived performance JSON matches the CI log. These software-rendered emulator samples are diagnostic results and do not establish smooth playback or scrolling on a physical phone, ARMv7 device or TV.
+
+All seven approved feature areas are delivered. Physical-device playback smoothness, PiP lifecycle, TV focus/D-pad behavior and downloads remain the device acceptance checks.

@@ -10,12 +10,14 @@
 - [x] Pass 113 Android regression tests and 40 server tests before release optimization.
 - [x] Pass the expanded interruption/range/route regression suite after final hardening (117 Android tests and 43 backend tests in Actions `47716036247`).
 - [x] Generate and package the app Baseline Profile, enable R8/resource shrinking, and record Actions emulator measurements (run `47716630887`).
-- [ ] Publish v0.9.23 through the full Actions gates and compare the published APK with its artifact and prior signer.
+- [x] Publish v0.9.23 through the full Actions gates and compare the published APK with its artifact and prior signer (run `47718617612`).
 - [ ] Confirm smoothness, PiP, TV focus and downloads on the user's physical devices.
 
 v0.9.22 was published through Actions run `47712006654`. Published APK SHA-256: `89dfd63ad95ddb7a53c7a82edbb110f2f9e74534138e7f1ae6f2c8c97169ad28`; it matches the CI artifact and keeps the v0.9.21 signing certificate.
 
 Before optimization, Actions run `47714074766` passed all 113 Android tests and built the branch APK. The production API was staged and tested before restart. Its verified catalogue now advertises AniLight and 123Anime for Sub and Dub. Public live Boruto episode 92 resolution took 252–1,688 ms in the subsequent sample; ffprobe found 720p H.264 video and AAC audio through a working route for all four combinations. These network samples do not establish device playback smoothness.
+
+Published v0.9.23 from `bbd8dd021cd64361f3adaddd8e3641c8594aab18` through successful Actions run `47718617612`. All 117 Android tests and 43 backend tests passed. The 3,392,917-byte published APK matches the final CI artifact byte for byte: SHA-256 `30f40126444d07aa45d990cc44509893af319a6c1fcb0a0eaaf52419abaf0f63`. Its signing certificate remains `0eb25f4daac4b6d7625882e7fedab303c60b4ddf23390d03358f13d9422b6e35`. Profile data/metadata, R8 output, ARMv7, TV metadata and account callbacks were verified. Final emulator measurements and delivery evidence are recorded in `specs/playback-download-upgrade.spec.md`.
 
 ## v0.9.21
 
