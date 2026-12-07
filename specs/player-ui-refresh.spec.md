@@ -2,6 +2,10 @@
 
 Publication is on hold at the user's request. Build only with GitHub Actions on `player-ui-refresh`, verify and install the preview on the connected phone, then present it for approval. Do not advance `main` or publish a release until approval is given.
 
+The replacement workflow is `.github/workflows/android-preview.yml`. It starts on preview-branch pushes and retains regression tests, emulator UI checks and screenshots, Baseline Profile generation, performance measurements and APK verification. It uses read-only repository permissions and uploads artifacts without publishing a release.
+
+UI checks keep the test APKs installed until screenshots have been copied. Gradle's default uninstall removed the app's external files after all seven UI tests passed in run `47935204246`, causing screenshot collection to fail.
+
 The player used stock Android buttons, a solid bottom bar and a separate options dropdown. v0.9.24 replaces them with matching controls and a dark side panel suited to landscape playback.
 
 The transport keeps Media3's play/pause, rewind, forward and timeline IDs. The larger play button uses the app's rose accent; surrounding controls have rounded backgrounds, press feedback and visible TV focus outlines. A gradient keeps the controls readable without a solid bar. The timeline keeps AniSkip markers and ten-second remote increments.

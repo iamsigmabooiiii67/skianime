@@ -1,21 +1,23 @@
-name: Android
+name: Android preview
 
 on:
   push:
-    branches: [main]
+    branches: [main, player-ui-refresh]
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-preview-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
+    name: Build and verify APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -36,13 +38,6 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-
-      - name: Read release version
-        id: version
-        run: |
-          VERSION=$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)"/\1/p' app/build.gradle.kts | head -n 1)
-          test -n "$VERSION"
-          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Install SDK packages
         run: |
@@ -146,24 +141,3 @@ jobs:
           name: skianime-universal-release
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-
-      - name: Check whether release exists
-        id: release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          if git ls-remote --exit-code --tags origin "refs/tags/v${{ steps.version.outputs.name }}" >/dev/null 2>&1; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish GitHub release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.release.outputs.publish == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.version.outputs.name }}
-          name: Skianime v${{ steps.version.outputs.name }} - Redesigned player
-          target_commitish: ${{ github.sha }}
-          body_path: .github/release-notes.md
-          fail_on_unmatched_files: true
-          files: app/build/outputs/apk/release/app-release.apk
