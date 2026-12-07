@@ -201,6 +201,8 @@ class RemotePlayerViewTest {
     @Test
     @Config(qualifiers = "land-hdpi")
     fun controlsStayInsideAShortLandscapeScreen() {
+        view.showController()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
         view.measure(
             View.MeasureSpec.makeMeasureSpec(960, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY)
