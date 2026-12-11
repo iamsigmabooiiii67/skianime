@@ -4,6 +4,17 @@ import { requestTitles, titleScore } from "./common.js";
 import { createClient, attributes, stripTags, sourceItems, trackItems, safeSlug, notFound, noStream } from "./support.js";
 
 const PLAYERS = new Set(["play2.echovideo.ru", "play.echovideo.ru"]);
+export function parse123Episodes(html, slug, episode) {
+  const ids = [];
+  for (const m of String(html).matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const attrs = attributes(m[1]);
+    if (Number(attrs["data-base"]) !== episode) continue;
+    const id = String(attrs["data-id"] || "").trim();
+    if (id.startsWith(`${slug}/`) && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
 export function parse123Search(html) {
   const found = new Map();
   for (const m of String(html).matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
@@ -37,8 +48,19 @@ export function create123AnimeAdapter(options = {}) {
         if ([...candidates.values()].some((candidate) => candidate.score === 1)) break;
       }
       if (!candidates.size) throw notFound();
+      let listedEpisodes = false;
       for (const candidate of [...candidates.values()].sort((a, b) => b.score - a.score).slice(0, 3)) {
-        for (const variant of [...new Set([`${candidate.slug}/1/${input.episode}`, `${candidate.slug}/${input.episode}`])]) {
+        let episodeIds;
+        try {
+          const { value } = await site.json(`${base}/ajax/film/sv?${new URLSearchParams({ id: candidate.slug })}`, context.signal, { ...xhr, referer: `${base}/anime/${candidate.slug}` });
+          listedEpisodes = true;
+          episodeIds = parse123Episodes(value.html || "", candidate.slug, input.episode);
+        } catch (error) {
+          if (context.signal?.aborted) throw error;
+          continue;
+        }
+        if (!episodeIds.length) continue;
+        for (const variant of episodeIds) {
           context.signal?.throwIfAborted();
           try {
             const { value } = await site.json(`${base}/ajax/episode/info?${new URLSearchParams({ epr: variant, ts: "1", _: String(Date.now()) })}`, context.signal, { ...xhr, referer: `${base}/anime/${candidate.slug}` });
@@ -62,7 +84,7 @@ export function create123AnimeAdapter(options = {}) {
           } catch (error) { if (context.signal?.aborted) throw error; }
         }
       }
-      throw noStream();
+      throw listedEpisodes ? notFound() : noStream();
     },
   };
   return provider;

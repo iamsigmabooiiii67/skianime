@@ -213,6 +213,7 @@ class EpisodeDownloadWorker(context: Context, params: WorkerParameters) : Corout
                                 else it.copy(progress = percent, bytes = bytes)
                             }
                             setProgress(workDataOf("progress" to percent, "bytes" to bytes))
+                            setForeground(getForegroundInfo())
                         }
                     }
                     val local = saver.save(source, entry.quality)

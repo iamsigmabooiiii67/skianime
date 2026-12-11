@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.skianime.app.SkianimeApp
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 
 class NewEpisodeWorker(
     context: Context,
@@ -12,7 +14,15 @@ class NewEpisodeWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? SkianimeApp ?: return Result.success()
-        return runCatching { app.container.notifier.check() }
-            .fold(onSuccess = { Result.success() }, onFailure = { Result.success() })
+        return try {
+            app.container.notifier.check()
+            Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IOException) {
+            Result.retry()
+        } catch (_: Exception) {
+            Result.success()
+        }
     }
 }

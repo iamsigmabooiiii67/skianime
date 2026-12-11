@@ -111,6 +111,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 private val PLAYBACK_SPEEDS = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 private const val WATCH_SYNC_COMPLETION_FRACTION = 0.9
@@ -141,7 +142,9 @@ fun PlayerScreen(
     var skipIntervals by remember(animeId, episode) { mutableStateOf<List<SkipInterval>>(emptyList()) }
     var ended by remember { mutableStateOf(false) }
     var restartToken by remember { mutableIntStateOf(0) }
-    var speedIndex by remember { mutableIntStateOf(2) }
+    var speedIndex by remember(animeId, episode) {
+        mutableIntStateOf(nearestSpeedIndex(container.settings.playbackSpeed.value))
+    }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showControlsMenu by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -157,6 +160,7 @@ fun PlayerScreen(
     val subtitlePreferences by container.settings.subtitles.collectAsStateWithLifecycle()
     val autoSkipOpenings by container.settings.autoSkipOpenings.collectAsStateWithLifecycle()
     val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
+    val autoplayNextEpisode by container.settings.autoplayNextEpisode.collectAsStateWithLifecycle()
     val relayUrl by container.settings.playbackRelayUrl.collectAsStateWithLifecycle()
     val relayToken by container.settings.playbackRelayToken.collectAsStateWithLifecycle()
     var relayBypassed by remember(animeId, episode, audioPreference) { mutableStateOf(false) }
@@ -365,7 +369,7 @@ fun PlayerScreen(
                         onProgress = { position, duration ->
                             playbackPositionMs = position
                             anime?.let { media ->
-                                container.watch.saveProgress(media, episode, position)
+                                container.watch.saveProgress(media, episode, position, duration.coerceAtLeast(0))
                                 if (duration > 0 && position >= duration * WATCH_SYNC_COMPLETION_FRACTION) {
                                     container.watchSync.record(media, episode)
                                 }
@@ -373,16 +377,7 @@ fun PlayerScreen(
                         },
                         onFinished = {
                             ended = true
-                            anime?.let { media ->
-                                container.watch.setEpisodeWatched(animeId, episode, true)
-                                container.watchSync.record(media, episode)
-                                val next = nextEpisodeNumber()
-                                if (next != null) {
-                                    container.watch.saveProgress(media, next, 0)
-                                } else {
-                                    container.watch.clearProgress(animeId)
-                                }
-                            }
+                            anime?.let { media -> markEpisodeFinished(container, media, episode, nextEpisodeNumber()) }
                         },
                         onError = { message, position ->
                             playbackPositionMs = position
@@ -433,6 +428,7 @@ fun PlayerScreen(
         if (ended) {
             EpisodeEndOverlay(
                 nextEpisode = nextEpisodeNumber(),
+                autoplay = autoplayNextEpisode,
                 onReplay = {
                     ended = false
                     restartToken++
@@ -596,7 +592,8 @@ fun PlayerScreen(
             speeds = PLAYBACK_SPEEDS.toList(),
             selected = PLAYBACK_SPEEDS[speedIndex],
             onSelect = { speed ->
-                speedIndex = PLAYBACK_SPEEDS.indexOfFirst { it == speed }.coerceAtLeast(0)
+                speedIndex = nearestSpeedIndex(speed)
+                container.settings.setPlaybackSpeed(PLAYBACK_SPEEDS[speedIndex])
                 showSpeedSheet = false
             },
             onDismiss = { showSpeedSheet = false }
@@ -645,12 +642,14 @@ fun PlayerScreen(
 fun OfflinePlayerScreen(
     container: AppContainer,
     downloadId: String,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onPlayDownload: (String) -> Unit = {}
 ) {
     val downloads by container.downloads.entries.collectAsStateWithLifecycle()
     val subtitlePreferences by container.settings.subtitles.collectAsStateWithLifecycle()
     val autoSkipOpenings by container.settings.autoSkipOpenings.collectAsStateWithLifecycle()
     val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
+    val autoplayNextEpisode by container.settings.autoplayNextEpisode.collectAsStateWithLifecycle()
     val entry = downloads.firstOrNull { it.id == downloadId }
     var playbackError by remember(downloadId) { mutableStateOf<String?>(null) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -678,7 +677,14 @@ fun OfflinePlayerScreen(
             var showSubtitles by remember(source) { mutableStateOf(false) }
             var showOptions by remember(source) { mutableStateOf(false) }
             var showSpeed by remember(source) { mutableStateOf(false) }
-            var speed by remember(source) { mutableStateOf(1f) }
+            var speed by remember(source) { mutableStateOf(container.settings.playbackSpeed.value) }
+            var ended by remember(source) { mutableStateOf(false) }
+            var restartToken by remember(source) { mutableIntStateOf(0) }
+            val nextDownload = downloads.firstOrNull {
+                it.anime.id == entry.anime.id && it.episode == entry.episode + 1 &&
+                    it.state == com.skianime.app.data.DownloadState.COMPLETE
+            }
+            val nextEpisode = entry.anime.episodes?.takeIf { entry.episode < it }?.let { entry.episode + 1 }
             VideoPlayer(
                 sources = source,
                 selectedSubtitle = selectedSubtitle,
@@ -691,7 +697,7 @@ fun OfflinePlayerScreen(
                 autoSkipOpenings = autoSkipOpenings,
                 autoSkipEndings = autoSkipEndings,
                 resumePositionMs = container.watch.resumePosition(entry.anime.id, entry.episode),
-                restartToken = 0,
+                restartToken = restartToken,
                 onControlsVisible = { controlsVisible = it },
                 onPlaybackOptions = { showOptions = true },
                 onPlaybackSubtitles = { showSubtitles = true },
@@ -704,15 +710,15 @@ fun OfflinePlayerScreen(
                     }
                 },
                 onProgress = { position, duration ->
-                    container.watch.saveProgress(entry.anime, entry.episode, position)
+                    container.watch.saveProgress(entry.anime, entry.episode, position, duration.coerceAtLeast(0))
                     if (duration > 0 && position >= duration * WATCH_SYNC_COMPLETION_FRACTION) {
                         container.watchSync.record(entry.anime, entry.episode)
                     }
                 },
                 onStarted = { container.watchSync.record(entry.anime) },
                 onFinished = {
-                    container.watch.setEpisodeWatched(entry.anime.id, entry.episode, true)
-                    container.watchSync.record(entry.anime, entry.episode)
+                    ended = true
+                    markEpisodeFinished(container, entry.anime, entry.episode, nextEpisode)
                 },
                 onError = { message, _ -> playbackError = message },
                 modifier = Modifier.fillMaxSize()
@@ -739,8 +745,21 @@ fun OfflinePlayerScreen(
                 PlaybackSpeedSheet(
                     speeds = PLAYBACK_SPEEDS.toList(),
                     selected = speed,
-                    onSelect = { speed = it; showSpeed = false },
+                    onSelect = { speed = it; container.settings.setPlaybackSpeed(it); showSpeed = false },
                     onDismiss = { showSpeed = false }
+                )
+            }
+            if (ended) {
+                EpisodeEndOverlay(
+                    nextEpisode = nextDownload?.episode,
+                    autoplay = autoplayNextEpisode,
+                    onReplay = {
+                        ended = false
+                        restartToken++
+                    },
+                    onNext = {
+                        nextDownload?.let { onPlayDownload(it.id) }
+                    }
                 )
             }
             if (showSubtitles) {
@@ -846,9 +865,21 @@ private fun PlayerWindowEffects() {
 @Composable
 private fun EpisodeEndOverlay(
     nextEpisode: Int?,
+    autoplay: Boolean = false,
     onReplay: () -> Unit,
     onNext: () -> Unit
 ) {
+    var cancelled by remember(nextEpisode, autoplay) { mutableStateOf(false) }
+    var secondsLeft by remember(nextEpisode, autoplay) { mutableIntStateOf(5) }
+    val countdownActive = autoplay && nextEpisode != null && !cancelled
+    LaunchedEffect(autoplay, nextEpisode, cancelled) {
+        if (!countdownActive) return@LaunchedEffect
+        while (secondsLeft > 0) {
+            delay(1_000)
+            secondsLeft--
+        }
+        if (secondsLeft == 0) onNext()
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -867,7 +898,14 @@ private fun EpisodeEndOverlay(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = onReplay) { Text("Replay") }
                 if (nextEpisode != null) {
-                    Button(onClick = onNext) { Text("Next episode") }
+                    Button(onClick = onNext) {
+                        Text(if (countdownActive) "Next episode (${secondsLeft}s)" else "Next episode")
+                    }
+                }
+            }
+            if (countdownActive) {
+                TextButton(onClick = { cancelled = true }) {
+                    Text("Cancel autoplay", color = Color.White)
                 }
             }
         }
@@ -1632,6 +1670,19 @@ private fun EmbedPlayer(
     }
 
     AndroidView(factory = { webView }, modifier = modifier)
+}
+
+private fun nearestSpeedIndex(speed: Float): Int =
+    PLAYBACK_SPEEDS.indices.minByOrNull { abs(PLAYBACK_SPEEDS[it] - speed) } ?: 2
+
+private fun markEpisodeFinished(container: AppContainer, anime: Anime, episode: Int, nextEpisode: Int?) {
+    container.watch.setEpisodeWatched(anime.id, episode, true)
+    container.watchSync.record(anime, episode)
+    if (nextEpisode != null) {
+        container.watch.saveProgress(anime, nextEpisode, 0)
+    } else {
+        container.watch.clearProgress(anime.id)
+    }
 }
 
 private fun speedLabel(speed: Float): String =

@@ -45,7 +45,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skianime.app.AppContainer
 import com.skianime.app.BuildConfig
 import com.skianime.app.data.AudioPreference
-import com.skianime.app.data.DownloadState
 import com.skianime.app.data.EpisodeDownloads
 import com.skianime.app.data.InstallResult
 import com.skianime.app.data.ThemeMode
@@ -57,13 +56,18 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(container: AppContainer, onOfflinePlay: (String) -> Unit = {}) {
+fun SettingsScreen(
+    container: AppContainer,
+    onOpenDownloads: () -> Unit = {}
+) {
     val notificationsEnabled by container.settings.notificationsEnabled.collectAsStateWithLifecycle()
     val themeMode by container.settings.themeMode.collectAsStateWithLifecycle()
     val dynamicColor by container.settings.dynamicColor.collectAsStateWithLifecycle()
     val audioPreference by container.settings.audioPreference.collectAsStateWithLifecycle()
     val autoSkipOpenings by container.settings.autoSkipOpenings.collectAsStateWithLifecycle()
     val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
+    val autoplayNextEpisode by container.settings.autoplayNextEpisode.collectAsStateWithLifecycle()
+    val playbackSpeed by container.settings.playbackSpeed.collectAsStateWithLifecycle()
     val downloadFolderUri by container.settings.downloadFolderUri.collectAsStateWithLifecycle()
     val downloads by container.downloads.entries.collectAsStateWithLifecycle()
     val cacheMb by container.settings.playbackCacheMb.collectAsStateWithLifecycle()
@@ -228,6 +232,22 @@ fun SettingsScreen(container: AppContainer, onOfflinePlay: (String) -> Unit = {}
                     checked = autoSkipEndings,
                     onCheckedChange = container.settings::setAutoSkipEndings
                 )
+                PreferenceSwitch(
+                    title = "Autoplay next episode",
+                    description = "Play the next episode after a short countdown when it finishes.",
+                    checked = autoplayNextEpisode,
+                    onCheckedChange = container.settings::setAutoplayNextEpisode
+                )
+                Text("Default playback speed", style = MaterialTheme.typography.labelLarge)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEachIndexed { index, speed ->
+                        SegmentedButton(
+                            selected = playbackSpeed == speed,
+                            onClick = { container.settings.setPlaybackSpeed(speed) },
+                            shape = SegmentedButtonDefaults.itemShape(index, 6)
+                        ) { Text(if (speed == speed.toInt().toFloat()) "${speed.toInt()}x" else "${speed}x") }
+                    }
+                }
             }
 
             AccountsSection(container)
@@ -289,68 +309,16 @@ fun SettingsScreen(container: AppContainer, onOfflinePlay: (String) -> Unit = {}
                         onClick = { container.settings.setDownloadFolderUri("") }
                     ) { Text("Clear saved folder") }
                 }
-                downloads.forEach { download ->
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            "${download.anime.displayTitle}\n${download.episodeLabel}",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            when (download.state) {
-                                DownloadState.QUEUED -> "Queued: ${download.anime.displayTitle}, episode ${download.episode}"
-                                DownloadState.RUNNING -> "Downloading ${download.anime.displayTitle}, episode ${download.episode} · ${download.progress}% · ${formatBytes(download.bytes)}"
-                                DownloadState.PAUSED -> "Paused · ${download.progress}% · ${formatBytes(download.bytes)} saved"
-                                DownloadState.COMPLETE -> "Downloaded ${download.anime.displayTitle}, episode ${download.episode} · ${formatBytes(download.bytes)}"
-                                DownloadState.FAILED -> download.message ?: "Download failed"
-                                DownloadState.CANCELLED -> "Cancelled"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (download.state == DownloadState.RUNNING) {
-                            LinearProgressIndicator(
-                                progress = { download.progress / 100f },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (download.state == DownloadState.COMPLETE) {
-                                TextButton(onClick = { onOfflinePlay(download.id) }) {
-                                    Text("Play offline")
-                                }
-                            }
-                            if (download.state == DownloadState.RUNNING ||
-                                download.state == DownloadState.QUEUED
-                            ) {
-                                TextButton(onClick = { EpisodeDownloads.pause(context, download.id) }) { Text("Pause") }
-                                TextButton(onClick = { EpisodeDownloads.cancel(context, download.id) }) {
-                                    Text("Cancel")
-                                }
-                            }
-                            if (download.state == DownloadState.PAUSED || download.state == DownloadState.FAILED || download.state == DownloadState.CANCELLED) {
-                                TextButton(onClick = {
-                                    EpisodeDownloads.resume(context, download.id)
-                                }) { Text(if (download.state == DownloadState.PAUSED) "Resume" else "Retry") }
-                            }
-                            TextButton(
-                                enabled = download.state != DownloadState.RUNNING && download.state != DownloadState.QUEUED,
-                                onClick = {
-                                    scope.launch {
-                                        try {
-                                            EpisodeDownloads.remove(context, download.id)
-                                        } catch (failure: java.io.IOException) {
-                                            android.widget.Toast.makeText(context, failure.message, android.widget.Toast.LENGTH_LONG).show()
-                                        }
-                                    }
-                                }
-                            ) {
-                                Text("Remove")
-                            }
-                        }
-                    }
+                Text(
+                    when {
+                        downloads.isEmpty() -> "No downloads yet."
+                        else -> "${downloads.size} download(s) saved on this device."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(onClick = onOpenDownloads, modifier = Modifier.fillMaxWidth()) {
+                    Text("Open downloads")
                 }
             }
 

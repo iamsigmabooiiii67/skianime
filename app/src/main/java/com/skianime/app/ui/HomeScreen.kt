@@ -21,13 +21,16 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,7 +62,13 @@ import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(container: AppContainer, onOpen: (Int) -> Unit) {
+fun HomeScreen(
+    container: AppContainer,
+    onOpen: (Int) -> Unit,
+    onResume: (Int, Int) -> Unit = { id, _ -> onOpen(id) },
+    onOpenLibrary: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {}
+) {
     var animeList by remember { mutableStateOf<List<Anime>>(emptyList()) }
     var trending by remember { mutableStateOf<List<Anime>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -140,7 +149,19 @@ fun HomeScreen(container: AppContainer, onOpen: (Int) -> Unit) {
                                 SpotlightCarousel(trending, onOpen)
                             }
                             if (continueWatching.isNotEmpty()) {
-                                ContinueWatchingRow(continueWatching, onOpen)
+                                ContinueWatchingRow(
+                                    continueWatching,
+                                    onResume = onResume,
+                                    onRemove = { container.watch.clearProgress(it) }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(onClick = onOpenLibrary, modifier = Modifier.weight(1f)) {
+                                    Text("Library")
+                                }
+                                OutlinedButton(onClick = onOpenDownloads, modifier = Modifier.weight(1f)) {
+                                    Text("Downloads")
+                                }
                             }
                             SectionHeader(
                                 title = "This season",
@@ -158,7 +179,8 @@ fun HomeScreen(container: AppContainer, onOpen: (Int) -> Unit) {
 @Composable
 private fun ContinueWatchingRow(
     entries: List<ContinueEntry>,
-    onOpen: (Int) -> Unit
+    onResume: (Int, Int) -> Unit,
+    onRemove: (Int) -> Unit
 ) {
     Column {
         SectionHeader("Continue watching", "Pick up where you left off")
@@ -167,14 +189,14 @@ private fun ContinueWatchingRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(entries, key = { it.animeId }) { entry ->
-                ContinueCard(entry, onClick = { onOpen(entry.animeId) })
+                ContinueCard(entry, onClick = { onResume(entry.animeId, entry.episode) }, onRemove = { onRemove(entry.animeId) })
             }
         }
     }
 }
 
 @Composable
-private fun ContinueCard(entry: ContinueEntry, onClick: () -> Unit) {
+private fun ContinueCard(entry: ContinueEntry, onClick: () -> Unit, onRemove: () -> Unit) {
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
@@ -220,19 +242,65 @@ private fun ContinueCard(entry: ContinueEntry, onClick: () -> Unit) {
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                 )
             }
-            Text(
-                text = entry.title,
-                color = Color.White,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+            ) {
+                Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f)) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Remove from Continue Watching",
+                        tint = Color.White,
+                        modifier = Modifier
+                            .padding(6.dp)
+                            .size(16.dp)
+                    )
+                }
+            }
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(horizontal = 9.dp, vertical = 8.dp)
-            )
+                    .fillMaxWidth()
+                    .padding(horizontal = 9.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = entry.title,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (entry.durationMs > 0) {
+                    val remaining = (entry.durationMs - entry.positionMs).coerceAtLeast(0)
+                    Text(
+                        text = "${formatContinueTime(entry.positionMs)} / ${formatContinueTime(entry.durationMs)} · ${formatContinueTime(remaining)} left",
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    LinearProgressIndicator(
+                        progress = { (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = Color.White.copy(alpha = 0.25f)
+                    )
+                }
+            }
         }
     }
+}
+
+private fun formatContinueTime(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0) / 1000)
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds) else "%d:%02d".format(minutes, seconds)
 }
 
 @Composable

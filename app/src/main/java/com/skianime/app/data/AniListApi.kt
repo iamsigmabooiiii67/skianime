@@ -336,6 +336,27 @@ class AniListApi(
                 id
                 status
                 progress
+             Page(page: ${'$'}page, perPage: 50) {
+                mediaList(userId: ${'$'}userId, type: ANIME, status_in: [CURRENT, REPEATING]) {
+                  progress
+                  media {
+                    id
+                    title { romaji english }
+                    episodes
+                    status
+                    nextAiringEpisode { episode airingAt }
+                  }
+                }
+              }
+            }
+        """
+
+        const val SAVE_ENTRY_QUERY = """
+            mutation (${'$'}mediaId: Int, ${'$'}status: MediaListStatus, ${'$'}progress: Int) {
+              SaveMediaListEntry(mediaId: ${'$'}mediaId, status: ${'$'}status, progress: ${'$'}progress) {
+                id
+                status
+                progress
               }
             }
         """

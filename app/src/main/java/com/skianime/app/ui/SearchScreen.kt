@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skianime.app.AppContainer
 import com.skianime.app.data.Anime
 import kotlinx.coroutines.CancellationException
@@ -49,9 +50,12 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var submittedQuery by rememberSaveable { mutableStateOf("") }
     var attempt by remember { mutableIntStateOf(0) }
+    var page by rememberSaveable { mutableIntStateOf(1) }
+    var endReached by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<Anime>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val history by container.settings.searchHistory.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
 
@@ -59,17 +63,28 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
         if (text.isBlank()) return
         query = text.trim()
         submittedQuery = query
+        page = 1
+        endReached = false
+        results = emptyList()
         attempt++
+        container.settings.addSearch(query)
         keyboard?.hide()
         focus.clearFocus()
     }
 
-    LaunchedEffect(submittedQuery, attempt) {
+    fun loadMore() {
+        if (!loading && !endReached) page++
+    }
+
+    LaunchedEffect(submittedQuery, attempt, page) {
         if (submittedQuery.isEmpty()) return@LaunchedEffect
         loading = true
         error = null
-        runCatching { container.repo.search(submittedQuery) }
-            .onSuccess { results = it }
+        runCatching { container.repo.search(submittedQuery, page) }
+            .onSuccess { pageResults ->
+                results = if (page == 1) pageResults else (results + pageResults).distinctBy { it.id }
+                endReached = pageResults.size < 24
+            }
             .onFailure {
                 if (it is CancellationException) throw it
                 error = it.message ?: "Search failed"
@@ -91,6 +106,8 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
                         IconButton(onClick = {
                             query = ""
                             submittedQuery = ""
+                            page = 1
+                            endReached = false
                             results = emptyList()
                             error = null
                             loading = false
@@ -119,6 +136,20 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
                 Button(onClick = { search() }, enabled = query.isNotBlank()) { Text("Search") }
             }
             if (submittedQuery.isEmpty()) {
+                if (history.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(history) { title ->
+                            SuggestionChip(onClick = { search(title) }, label = { Text(title) })
+                        }
+                    }
+                    TextButton(
+                        onClick = { container.settings.clearSearchHistory() },
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) { Text("Clear search history") }
+                }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -146,7 +177,16 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
                         message = "Try a shorter title or its English or Japanese name."
                     )
 
-                    else -> AnimeGrid(animes = results, onOpen = onOpen)
+                    else -> Column(Modifier.fillMaxSize()) {
+                        AnimeGrid(animes = results, onOpen = onOpen, modifier = Modifier.weight(1f))
+                        if (!endReached) {
+                            TextButton(
+                                onClick = { loadMore() },
+                                enabled = !loading,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (loading) "Loading..." else "Load more") }
+                        }
+                    }
                 }
             }
         }

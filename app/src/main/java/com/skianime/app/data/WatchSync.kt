@@ -14,9 +14,12 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -105,27 +108,32 @@ class WatchSync(
     private val mal: MalApi
 ) {
     private val store = WatchSyncStore(context)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _status = MutableStateFlow("No watch progress synced yet.")
     val status = _status.asStateFlow()
 
     fun record(anime: Anime, progress: Int? = null) {
         if (!settings.watchSyncEnabled.value) return
-        var changed = false
-        for ((service, session) in settings.accounts.sessions.value) {
-            val account = session.userName.trim().lowercase()
-            if (account.isEmpty()) continue
-            changed = store.enqueue(service, account, anime, progress) || changed
-        }
-        if (changed) {
-            _status.value = "Watch progress queued for sync."
-            schedule()
+        scope.launch {
+            var changed = false
+            for ((service, session) in settings.accounts.sessions.value) {
+                val account = session.userName.trim().lowercase()
+                if (account.isEmpty()) continue
+                changed = store.enqueue(service, account, anime, progress) || changed
+            }
+            if (changed) {
+                _status.value = "Watch progress queued for sync."
+                schedule()
+            }
         }
     }
 
     fun syncNow() {
-        store.retryFailures()
-        _status.value = "Checking queued watch progress..."
-        schedule()
+        scope.launch {
+            store.retryFailures()
+            _status.value = "Checking queued watch progress..."
+            schedule()
+        }
     }
 
     fun resume() {

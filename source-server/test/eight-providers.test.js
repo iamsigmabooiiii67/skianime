@@ -69,6 +69,10 @@ test("123Anime selects the requested catalogue audio and never returns an embed 
     const provider = create123AnimeAdapter({ resolveDns: false, fetchImpl: async (value) => {
       const url = new URL(value); calls.push(url);
       if (url.pathname === "/ajax/film/search") return json({ html: '<a href="/anime/naruto" title="Naruto">Naruto</a><a href="/anime/naruto-dub" title="Naruto (Dub)">Naruto</a>' });
+      if (url.pathname === "/ajax/film/sv") {
+        const slug = url.searchParams.get("id");
+        return json({ html: `<a data-base="1" data-id="${slug}/1">1</a><a data-base="2" data-id="${slug}/2/10">2</a>` });
+      }
       if (url.pathname === "/ajax/episode/info") {
         assert.equal(url.searchParams.get("epr").includes("naruto-dub"), audio === "dub");
         return json({ target: "https://play2.echovideo.ru/hs/token" });
@@ -88,6 +92,26 @@ test("123Anime selects the requested catalogue audio and never returns an embed 
     throw new Error("Must not try an opposite-audio source");
   } });
   await assert.rejects(() => unavailable.resolve(input("sub"), ctx()), (error) => error.code === "EPISODE_NOT_FOUND");
+});
+
+test("123Anime uses the exact listed episode ID instead of guessing a path", async () => {
+  const calls = [];
+  const provider = create123AnimeAdapter({ resolveDns: false, fetchImpl: async (value) => {
+    const url = new URL(value); calls.push(url);
+    if (url.pathname === "/ajax/film/search") return json({ html: '<a href="/anime/example-show" title="Example Show">Example Show</a>' });
+    if (url.pathname === "/ajax/film/sv") return json({ html: '<a data-base="1" data-id="example-show/1">1</a><a data-base="2" data-id="example-show/2/10">2</a>' });
+    if (url.pathname === "/ajax/episode/info") {
+      const episode = url.searchParams.get("epr").split("/")[1];
+      return json({ target: `https://play2.echovideo.ru/hs/ep-${episode}` });
+    }
+    if (url.pathname === "/hs/getSources") return json({ sources: `https://media.example/${url.searchParams.get("id")}.m3u8` });
+    if (url.hostname === "media.example") return new Response(leaf, { headers: { "content-type": "application/vnd.apple.mpegurl" } });
+    throw new Error("Unexpected fixture request");
+  } });
+  const result = await provider.resolve({ anime: { titles: ["Example Show"] }, episode: 2, audio: "sub", quality: null }, ctx());
+  assert.equal(result.stream.url, "https://media.example/ep-2.m3u8");
+  assert.deepEqual(calls.filter((url) => url.pathname === "/ajax/episode/info").map((url) => url.searchParams.get("epr")), ["example-show/2/10"]);
+  await assert.rejects(() => provider.resolve({ anime: { titles: ["Example Show"] }, episode: 99, audio: "sub", quality: null }, ctx()), (error) => error.code === "EPISODE_NOT_FOUND");
 });
 
 test("AniLight uses signed tokens, exact audio and the session header", async () => {

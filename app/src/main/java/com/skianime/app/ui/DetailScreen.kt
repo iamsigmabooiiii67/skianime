@@ -79,6 +79,7 @@ import com.skianime.app.data.AudioPreference
 import com.skianime.app.data.DownloadChoice
 import com.skianime.app.data.EpisodeDownloads
 import com.skianime.app.data.Episode
+import com.skianime.app.data.LibraryEntry
 import com.skianime.app.data.TrackService
 import com.skianime.app.data.TrackStatus
 import kotlinx.coroutines.launch
@@ -121,6 +122,8 @@ fun DetailScreen(
     val anilistToken by container.settings.anilistToken.collectAsStateWithLifecycle()
     val malToken by container.settings.malToken.collectAsStateWithLifecycle()
     val downloadFolderUri by container.settings.downloadFolderUri.collectAsStateWithLifecycle()
+    val libraryEntries by container.library.entries.collectAsStateWithLifecycle()
+    val libraryEntry = libraryEntries.firstOrNull { it.anime.id == animeId }
 
     fun enqueueDownload(choice: DownloadChoice, folder: String) {
         val current = anime ?: return
@@ -224,6 +227,13 @@ fun DetailScreen(
                         downloadChoice = DownloadChoice(episode, audioPreference, "auto")
                     },
                     onTrack = { showTrack = true },
+                    libraryEntry = libraryEntry,
+                    onToggleFavorite = {
+                        container.library.setFavorite(current, libraryEntry?.favorite != true)
+                    },
+                    onLibraryStatus = { status ->
+                        container.library.setStatus(current, status)
+                    },
                     onToggleWatched = { episode ->
                         val nowWatched = episode !in watched
                         container.watch.setEpisodeWatched(animeId, episode, nowWatched)
@@ -286,6 +296,7 @@ fun DetailScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailContent(
     anime: Anime,
@@ -300,6 +311,9 @@ private fun DetailContent(
     onPlay: (Int) -> Unit,
     onDownload: (Int) -> Unit,
     onTrack: () -> Unit,
+    libraryEntry: LibraryEntry?,
+    onToggleFavorite: () -> Unit,
+    onLibraryStatus: (TrackStatus?) -> Unit,
     onToggleWatched: (Int) -> Unit
 ) {
     val tv = LocalContext.current.isTelevision()
@@ -359,6 +373,37 @@ private fun DetailContent(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.height(52.dp)
                 ) { Text("Add to list") }
+            }
+        }
+
+        item {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Local library", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = libraryEntry?.favorite == true,
+                        onClick = onToggleFavorite,
+                        label = { Text("Favorite") }
+                    )
+                    FilterChip(
+                        selected = libraryEntry?.status == null,
+                        onClick = { onLibraryStatus(null) },
+                        label = { Text("No status") }
+                    )
+                    TrackStatus.entries.forEach { status ->
+                        FilterChip(
+                            selected = libraryEntry?.status == status,
+                            onClick = { onLibraryStatus(status) },
+                            label = { Text(status.label) }
+                        )
+                    }
+                }
             }
         }
 

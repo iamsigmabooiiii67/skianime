@@ -89,6 +89,7 @@ class AppContainer(private val context: Context) {
     val diagnostics = (context.applicationContext as SkianimeApp).diagnostics
     val settings = SettingsStore(context)
     val watch = WatchStore(context)
+    val library = com.skianime.app.data.LocalLibraryStore(context)
     val downloads = DownloadStore(context)
     val playbackCache = PlaybackCache(context, settings.playbackCacheMb.value)
 

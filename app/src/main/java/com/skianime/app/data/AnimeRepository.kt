@@ -19,10 +19,11 @@ class AnimeRepository(
     private val settings: SettingsStore,
     private val sourceProxy: SourceProxyApi
 ) {
-    private val animeCache = ConcurrentHashMap<Int, Anime>()
-    private val episodeCache = ConcurrentHashMap<Int, List<Episode>>()
+    private val animeCache = ConcurrentHashMap<Int, CachedAnime>()
+    private val episodeCache = ConcurrentHashMap<Int, CachedEpisodes>()
     private val sourceCache = ConcurrentHashMap<SourceKey, CachedSource>()
-    private val cacheMutex = Mutex()
+    private val animeLocks = ConcurrentHashMap<Int, Mutex>()
+    private val episodeLocks = ConcurrentHashMap<Int, Mutex>()
     suspend fun seasonal(page: Int = 1): List<Anime> = anilist.seasonal(page)
 
     suspend fun trending(): List<Anime> = anilist.trending()
@@ -36,22 +37,52 @@ class AnimeRepository(
     suspend fun schedule(start: Long, end: Long): List<AiringEntry> =
         anilist.schedule(start, end)
 
-    suspend fun search(text: String): List<Anime> = anilist.search(text)
+    suspend fun search(text: String, page: Int = 1): List<Anime> = anilist.search(text, page)
 
     suspend fun anime(id: Int): Anime {
-        animeCache[id]?.let { return it }
-        return cacheMutex.withLock {
-            animeCache[id] ?: anilist.media(id).also { animeCache[id] = it }
+        freshAnime(id)?.let { return it.value }
+        return animeLock(id).withLock {
+            freshAnime(id)?.value ?: anilist.media(id).also { putAnime(id, it) }
         }
     }
 
     suspend fun episodes(anime: Anime): List<Episode> {
-        episodeCache[anime.id]?.let { return it }
-        return cacheMutex.withLock {
-            episodeCache[anime.id] ?: fetchEpisodes(anime).also {
-                if (it.isNotEmpty()) episodeCache[anime.id] = it
+        freshEpisodes(anime.id)?.let { return it.value }
+        return episodeLock(anime.id).withLock {
+            freshEpisodes(anime.id)?.value ?: fetchEpisodes(anime).also {
+                if (it.isNotEmpty()) putEpisodes(anime.id, it)
             }
         }
+    }
+
+    private fun animeLock(id: Int): Mutex = synchronized(animeLocks) {
+        if (animeLocks.size >= 512) animeLocks.clear()
+        animeLocks.getOrPut(id) { Mutex() }
+    }
+
+    private fun episodeLock(id: Int): Mutex = synchronized(episodeLocks) {
+        if (episodeLocks.size >= 512) episodeLocks.clear()
+        episodeLocks.getOrPut(id) { Mutex() }
+    }
+
+    private fun freshAnime(id: Int): CachedAnime? {
+        val cached = animeCache[id] ?: return null
+        return cached.takeIf { System.nanoTime() - it.createdAt < ANIME_CACHE_NS }
+    }
+
+    private fun freshEpisodes(id: Int): CachedEpisodes? {
+        val cached = episodeCache[id] ?: return null
+        return cached.takeIf { System.nanoTime() - it.createdAt < EPISODE_CACHE_NS }
+    }
+
+    private fun putAnime(id: Int, value: Anime) {
+        if (animeCache.size >= 256) animeCache.clear()
+        animeCache[id] = CachedAnime(value, System.nanoTime())
+    }
+
+    private fun putEpisodes(id: Int, value: List<Episode>) {
+        if (episodeCache.size >= 256) episodeCache.clear()
+        episodeCache[id] = CachedEpisodes(value, System.nanoTime())
     }
 
     private suspend fun fetchEpisodes(anime: Anime): List<Episode> {
@@ -377,6 +408,10 @@ private val SOURCE_NAMES = mapOf(
 
 private data class SourceKey(val anime: Int, val episode: Int, val audio: AudioPreference, val provider: String)
 private data class CachedSource(val source: EpisodeSources, val createdAt: Long)
+private data class CachedAnime(val value: Anime, val createdAt: Long)
+private data class CachedEpisodes(val value: List<Episode>, val createdAt: Long)
+private const val ANIME_CACHE_NS = 900_000_000_000L
+private const val EPISODE_CACHE_NS = 300_000_000_000L
 private const val SOURCE_CACHE_NS = 120_000_000_000L
 private const val SOURCE_ATTEMPT_TIMEOUT = 12_000L
 private const val SOURCE_PROXY_TIMEOUT = 18_000L

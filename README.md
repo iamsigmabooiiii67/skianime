@@ -22,7 +22,7 @@ Episode playback and downloads first resolve sources through `https://api.banime
 - Trending spotlight carousel with the top 5 shows, auto-advancing
 - Full catalogue browser with genre filters, sort options, and endless scrolling
 - Weekly airing calendar with a day picker and local airing times
-- Search across AniList's catalogue, with quick suggestions and a search button
+- Search across AniList's catalogue, with saved history, quick suggestions and paged results
 - Detail screen with cover, score, genres, and synopsis
 - Episode lists from built-in providers and AniList episode counts
 - Source resolution through the server, with eight built-in providers as fallback
@@ -38,7 +38,7 @@ Episode playback and downloads first resolve sources through `https://api.banime
 - Sub and dub switching from the player or Settings
 - Automatic fallback to the next source when playback errors or never starts
 - Update checks against GitHub releases, with download and install from Settings
-- Continue watching, resume position, playback speed, and next episode
+- Continue watching with progress, remaining time, direct resume and removal; saved playback speed and optional autoplay
 - Connect AniList or MyAnimeList through browser sign-in, then track a title on your own account
 - New episode notifications for shows on your AniList watching list
 - Material 3 UI with light, dark, and system theme modes, plus Material You dynamic color on Android 12+
@@ -49,7 +49,8 @@ Episode playback and downloads first resolve sources through `https://api.banime
 - Navigation rail on tablets and an Android TV launcher entry with remote-friendly focus
 - Watch-data export and import, so a reinstall does not lose progress
 - A download folder option for TVs without a system file picker
-- Resumable MP4 and HLS downloads, episode batches, unmetered-only transfers and concurrency controls
+- Resumable MP4 and HLS downloads, episode batches, unmetered-only transfers, concurrency controls and a dedicated Downloads page
+- Local Library with favorites and Planning, Watching, Completed, Paused or Dropped status, independent of AniList and MAL accounts
 - Shared playback cache with a configurable size limit
 - Saved subtitle size, background, timing and language/off preferences for online and offline playback
 - Approved, encrypted account pairing from a signed-in phone to another device
@@ -59,9 +60,10 @@ Episode playback and downloads first resolve sources through `https://api.banime
 
 Requirements: JDK 17 or newer, Android SDK 36. The app runs on Android 7.1 (API 25) and up, and targets API 36. The build ships 32-bit (`armeabi-v7a`, `x86`) and 64-bit (`arm64-v8a`, `x86_64`) native libraries.
 
+Release APKs are built and verified in GitHub Actions. The preview workflow on `player-ui-refresh` uploads the `skianime-universal-release` artifact and does not publish a release. Run the backend tests with:
+
 ```bash
-./gradlew :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+npm --prefix source-server test
 ```
 
 The SDK path is read from `local.properties` (not committed):
@@ -72,7 +74,7 @@ sdk.dir=/path/to/Android/Sdk
 
 Builds use the committed key at `keystore/skianime.jks` so APKs from different CI runs share a signature and can update each other. The key is public and only meant to keep hobby builds installable; it is not a secret.
 
-GitHub Actions builds the signed release APK on pushes to `main`. Download it from the `skianime-universal-release` artifact in the Android workflow. Published APKs are attached to GitHub releases for the in-app updater.
+GitHub Actions builds the signed release APK and uploads it as the `skianime-universal-release` artifact. Published APKs are attached to GitHub releases for the in-app updater after release approval.
 
 ## Accounts
 
@@ -158,6 +160,7 @@ app/src/main/java/com/skianime/app/
     MediaRelay.kt        relay URL encoding and original media URL recovery
     UpdateChecker.kt     GitHub release check, APK download, install intent
     SettingsStore.kt     token and notification storage
+    LocalLibraryStore.kt local favorites and list status
     EpisodeNotifier.kt   new episode checks and notifications
   ui/
     HomeScreen.kt        spotlight, continue watching, seasonal grid
@@ -166,6 +169,8 @@ app/src/main/java/com/skianime/app/
     SearchScreen.kt      search
     DetailScreen.kt      info, episodes, watched marks, tracking dialog
     PlayerScreen.kt      ExoPlayer, subtitles, speed, WebView fallback
+    DownloadsScreen.kt   saved episodes and transfer controls
+    LibraryScreen.kt     local favorites and list status
     SettingsScreen.kt    tokens, theme, notifications
 ```
 
@@ -185,8 +190,8 @@ app/src/main/java/com/skianime/app/
 - [x] Catalogue and airing calendar
 - [x] Continue watching and episode progress
 - [x] Browser OAuth flows for AniList and MyAnimeList
-- [ ] AniCrush fallback
-- [ ] Tablet layout
+- [x] AniCrush fallback
+- [x] Tablet layout with navigation rail
 
 ## License
 

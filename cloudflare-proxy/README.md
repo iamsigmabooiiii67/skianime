@@ -1,6 +1,8 @@
 # Skianime stream relay
 
-This Cloudflare Pages Function relays approved HTTPS media requests, preserves byte ranges, and rewrites HLS playlist and key URLs back through the relay. It adds CORS headers to the relay response; it cannot fix a provider outage, wrong audio match, or an expired stream URL.
+This Cloudflare Pages Function is an optional alternate relay. The Android app defaults to `https://api.banime.top` and does not expose relay URL or token fields in Settings. Use this deployment only for a separately configured client that already sends the required Bearer token.
+
+It relays approved HTTPS media requests, preserves byte ranges, and rewrites HLS playlist and key URLs back through the relay. It adds CORS headers to the relay response; it cannot fix a provider outage, wrong audio match, or an expired stream URL.
 
 ## Deploy to Pages
 
@@ -18,13 +20,13 @@ In Pages > Settings > Variables and Secrets, add `PROXY_TOKEN` as an encrypted s
 openssl rand -hex 32
 ```
 
-The relay token is not included in the Android app by default. Enter the same token in Settings on each client that uses this relay. Do not put the token in a URL.
+The relay token is not included in the Android app by default. A client using this alternate relay must send the same token in the Authorization header. Do not put the token in a URL.
 
 The relay only accepts known provider and media domains. If a provider starts using a new CDN, add its exact parent hostname to `EXTRA_ALLOWED_HOSTS` in the Pages environment, as a comma-separated list. Do not add broad unrelated domains.
 
 ## App setup
 
-After Pages deploys, set the token in the Production environment and enter the relay URL and token in the app's Settings. Leave both fields blank to use direct playback. The relay handles HLS/MP4 media requests; catalogue and source resolution remain on the device.
+After Pages deploys, set the token in the Production environment and configure the client to use this relay URL with that token. The relay handles HLS/MP4 media requests; catalogue and source resolution remain on the device.
 
 ## Request shape
 

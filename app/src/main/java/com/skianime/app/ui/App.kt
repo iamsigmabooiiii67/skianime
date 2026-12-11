@@ -87,7 +87,13 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                 modifier = Modifier.weight(1f)
             ) {
                 composable("home") {
-                    HomeScreen(container, onOpen = { navController.navigate("detail/$it") })
+                    HomeScreen(
+                        container = container,
+                        onOpen = { navController.navigate("detail/$it") },
+                        onResume = { id, episode -> navController.navigate("player/$id/$episode") },
+                        onOpenLibrary = { navController.navigate("library") },
+                        onOpenDownloads = { navController.navigate("downloads") }
+                    )
                 }
 
                 composable("catalog") {
@@ -103,7 +109,27 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                 }
 
                 composable("settings") {
-                    SettingsScreen(container) { id -> navController.navigate("offline/$id") }
+                    SettingsScreen(
+                        container = container,
+                        onOpenDownloads = { navController.navigate("downloads") }
+                    )
+                }
+
+                composable("downloads") {
+                    DownloadsScreen(
+                        container = container,
+                        onBack = { navController.popBackStack() },
+                        onPlayOffline = { id -> navController.navigate("offline/$id") },
+                        onOpenDetail = { id -> navController.navigate("detail/$id") }
+                    )
+                }
+
+                composable("library") {
+                    LibraryScreen(
+                        container = container,
+                        onBack = { navController.popBackStack() },
+                        onOpen = { id -> navController.navigate("detail/$id") }
+                    )
                 }
 
                 composable(
@@ -113,7 +139,13 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                     OfflinePlayerScreen(
                         container = container,
                         downloadId = entry.arguments?.getString("id").orEmpty(),
-                        onBack = { navController.popBackStack() }
+                        onBack = { navController.popBackStack() },
+                        onPlayDownload = { id ->
+                            navController.navigate("offline/$id") {
+                                popUpTo("offline/{id}") { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
                     )
                 }
 

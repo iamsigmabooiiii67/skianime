@@ -13,7 +13,8 @@ data class ContinueEntry(
     val cover: String?,
     val episode: Int,
     val positionMs: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val durationMs: Long = 0
 ) {
     fun toAnime(): Anime = Anime(
         id = animeId,
@@ -51,14 +52,21 @@ class WatchStore(context: Context) {
         prefs.edit().putString(watchedKey(animeId), set.sorted().joinToString(",")).apply()
     }
 
-    fun saveProgress(anime: Anime, episode: Int, positionMs: Long) {
+    fun saveProgress(anime: Anime, episode: Int, positionMs: Long, durationMs: Long = 0) {
+        val previous = progress(anime.id)
+        val effectiveDuration = when {
+            durationMs > 0 -> durationMs
+            previous?.episode == episode -> previous.durationMs
+            else -> 0
+        }
         val entry = ContinueEntry(
             animeId = anime.id,
             title = anime.displayTitle,
             cover = anime.cover,
             episode = episode,
             positionMs = positionMs,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            durationMs = effectiveDuration.coerceAtLeast(0)
         )
         val updated = (_continueWatching.value.filterNot { it.animeId == anime.id } + entry)
             .sortedByDescending { it.updatedAt }
@@ -90,7 +98,8 @@ class WatchStore(context: Context) {
                     cover = obj.optString("cover").takeIf { it.isNotBlank() },
                     episode = obj.optInt("episode"),
                     positionMs = obj.optLong("position"),
-                    updatedAt = obj.optLong("updated")
+                    updatedAt = obj.optLong("updated"),
+                    durationMs = obj.optLong("duration").coerceAtLeast(0)
                 )
             }
         }.getOrDefault(emptyList())
@@ -107,6 +116,7 @@ class WatchStore(context: Context) {
                     .put("episode", entry.episode)
                     .put("position", entry.positionMs)
                     .put("updated", entry.updatedAt)
+                    .put("duration", entry.durationMs)
             )
         }
         prefs.edit().putString(KEY_CONTINUE, array.toString()).apply()

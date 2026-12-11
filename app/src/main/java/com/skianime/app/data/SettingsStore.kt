@@ -34,6 +34,10 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     private val _autoSkipOpenings = MutableStateFlow(prefs.getBoolean(KEY_SKIP_OPENINGS, true))
     private val _autoSkipEndings = MutableStateFlow(prefs.getBoolean(KEY_SKIP_ENDINGS, true))
     private val _watchSyncEnabled = MutableStateFlow(prefs.getBoolean("watch_sync_enabled", true))
+    private val _autoplayNextEpisode = MutableStateFlow(prefs.getBoolean("autoplay_next_episode", false))
+    private val _playbackSpeed = MutableStateFlow(
+        prefs.getFloat("playback_speed", 1f).takeIf { it.isFinite() }?.coerceIn(0.5f, 2f) ?: 1f
+    )
     private val _playbackRelayUrl =
         MutableStateFlow(activeRelayUrl)
     private val _playbackRelayToken =
@@ -66,6 +70,8 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     val autoSkipOpenings: StateFlow<Boolean> = _autoSkipOpenings.asStateFlow()
     val autoSkipEndings: StateFlow<Boolean> = _autoSkipEndings.asStateFlow()
     val watchSyncEnabled: StateFlow<Boolean> = _watchSyncEnabled.asStateFlow()
+    val autoplayNextEpisode: StateFlow<Boolean> = _autoplayNextEpisode.asStateFlow()
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
     val playbackRelayUrl: StateFlow<String> = _playbackRelayUrl.asStateFlow()
     val playbackRelayToken: StateFlow<String> = _playbackRelayToken.asStateFlow()
     val downloadFolderUri: StateFlow<String> = _downloadFolderUri.asStateFlow()
@@ -141,6 +147,17 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     fun setWatchSyncEnabled(value: Boolean) {
         prefs.edit().putBoolean("watch_sync_enabled", value).apply()
         _watchSyncEnabled.value = value
+    }
+
+    fun setAutoplayNextEpisode(value: Boolean) {
+        prefs.edit().putBoolean("autoplay_next_episode", value).apply()
+        _autoplayNextEpisode.value = value
+    }
+
+    fun setPlaybackSpeed(value: Float) {
+        val safe = value.takeIf { it.isFinite() }?.coerceIn(0.5f, 2f) ?: 1f
+        prefs.edit().putFloat("playback_speed", safe).apply()
+        _playbackSpeed.value = safe
     }
 
     fun setPlaybackRelay(url: String, token: String) {

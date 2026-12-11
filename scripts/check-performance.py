@@ -1,6 +1,7 @@
 import json
 import math
 import pathlib
+import statistics
 import zipfile
 
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -30,6 +31,23 @@ for path in (root / "baselineprofile/build/outputs").rglob("*.json"):
             measurements[name] = {"metrics": metrics, "sampledMetrics": sampled}
 
 assert len(measurements) == 3, f"Missing startup or scroll measurements: {list(measurements)}"
+
+def median_runs(name, metric):
+    return statistics.median(measurements[name]["metrics"][metric]["runs"])
+
+startup_limits = {"coldStartupWithProfile": 2_000, "coldStartupWithoutProfile": 2_500}
+for name, limit in startup_limits.items():
+    median = median_runs(name, "timeToInitialDisplayMs")
+    assert median <= limit, f"{name} median {median:.1f} ms exceeds the {limit} ms gate"
+
+frame_count = median_runs("settingsScroll", "frameCount")
+assert frame_count >= 30, f"settingsScroll median frame count {frame_count} is below 30"
+
+frame_duration = measurements["settingsScroll"].get("sampledMetrics", {}).get("frameDurationCpuMs", {})
+p95 = frame_duration.get("P95")
+if p95 is not None:
+    assert p95 <= 200, f"settingsScroll CPU frame p95 {p95:.1f} ms exceeds the 200 ms gate"
+
 report = {"device": "GitHub Actions API 34 x86_64 emulator", "physicalDevice": False,
           "apkBytes": apk.stat().st_size, "profiles": [str(p.relative_to(root)) for p in profiles], "measurements": measurements}
 target = root / "performance-results.json"

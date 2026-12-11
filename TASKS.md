@@ -9,10 +9,27 @@ Release hold: the user requested approval before publication. Keep all builds on
 - [x] Add a direct subtitle shortcut and scrollable landscape settings panels for online and offline playback.
 - [x] Preserve remote focus paths, ten-second seeking, skip controls and PiP controller suppression.
 - [x] Redesign the bottom navigation and side rail, including compact screens, both themes and TV focus.
-- [ ] Pass regression and emulator UI checks in Actions, inspect screenshots and verify the branch APK.
+- [x] Pass regression and emulator UI checks in Actions, inspect screenshots and verify the branch APK (run `47943799158`, commit `183d9b3`).
 - [ ] Install the Actions preview APK over the existing app and test it on the connected Galaxy S24+.
 - [ ] Show the completed preview and obtain the user's release approval.
 - [ ] After approval, publish through Actions and compare the released APK with the final artifact and previous signer.
+
+## Full review follow-up
+
+- [x] Backend 123Anime resolves the exact listed episode ID and returns not-found for missing episodes; backend tests cover episode 2 and alternate server IDs.
+- [x] Updater FileProvider exposes the files directory used for downloaded APKs.
+- [x] Anime metadata and episode caches expire, stay bounded and use per-title locks; AniList schedule, tracked list and search support pagination.
+- [x] Episode notifications mark episodes seen only after a successful alert or when already watched; transient check failures retry.
+- [x] Dedicated Downloads page with filters, totals and transfer controls; download notifications refresh during transfers.
+- [x] Continue Watching stores duration, shows progress and remaining time, resumes directly and can be removed.
+- [x] Online and offline completion share one handler; offline playback shows the end overlay and can advance to the next downloaded episode.
+- [x] Search saves and shows history, supports clearing history and loads additional result pages.
+- [x] Local Library stores favorites and list status on device, independent of AniList and MAL accounts.
+- [x] Playback speed is persisted and autoplay next episode is optional in Settings and the player end overlay.
+- [x] Performance script enforces emulator startup, frame-count and frame-duration gates.
+- [x] README and Cloudflare relay docs match the current app and default API.
+- [ ] Verify the new commit in GitHub Actions and inspect the updated artifact.
+- [ ] Install the updated preview on the Galaxy S24+ and complete phone playback, PiP, download and TV-focus checks.
 
 ## v0.9.23 upgrade
 

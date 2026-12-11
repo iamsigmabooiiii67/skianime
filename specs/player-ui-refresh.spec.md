@@ -10,6 +10,10 @@ Run `47936951330` passed all 121 Android regression tests and retained screensho
 
 Run `47939391540` passed all seven UI checks, retained six clean screenshots, generated the Baseline Profile and assembled the APK. Both startup benchmarks passed. Its scroll trace recorded 104 touch callbacks and no RenderThread frames, while the startup trace recorded rendered frames. The scroll benchmark now targets the Settings scroll container and verifies that Appearance leaves the screen and returns after scrolling back up.
 
+Actions run `47943799158` passed the full preview pipeline at commit `183d9b385e674b27f9f71bb962b4cca2eecaa1ae`: 121 Android regression tests, 43 backend tests, seven UI checks, Baseline Profile generation and all three performance checks. The six screenshots were inspected without system dialogs or clipped controls. APK version `0.9.24` / code `33` is 3,337,033 bytes with SHA-256 `66eca73989e290a635b702e647222977c9ac9d587c81b41ff27706e6a9672048`. Its signer matches v0.9.23 (`0eb25f4daac4b6d7625882e7fedab303c60b4ddf23390d03358f13d9422b6e35`). Verification confirmed packaged profile data, R8 mapping, ARMv7 libraries, TV metadata, account callbacks, PiP metadata, a non-debuggable release and the expected API hostname without the private endpoint. Local artifacts and verification are in `/tmp/opencode/skianime-player-ui/preview-47943799158/`.
+
+Five emulator iterations measured median cold startup at 1,049 ms with the profile and 1,143 ms without it. Settings scrolling recorded a median 58 frames per iteration and CPU frame durations of 86 ms at p50 and 112 ms at p95. These are emulator measurements, not confirmation of physical-device smoothness. The phone was disconnected at verification, so installation, playback and PiP testing remain pending. No v0.9.24 tag or release exists; `main` remains at `0052848`.
+
 The player used stock Android buttons, a solid bottom bar and a separate options dropdown. v0.9.24 replaces them with matching controls and a dark side panel suited to landscape playback.
 
 The transport keeps Media3's play/pause, rewind, forward and timeline IDs. The larger play button uses the app's rose accent; surrounding controls have rounded backgrounds, press feedback and visible TV focus outlines. A gradient keeps the controls readable without a solid bar. The timeline keeps AniSkip markers and ten-second remote increments.
@@ -27,8 +31,8 @@ The bottom navigation is an inset dock with outlined icons, animated active tabs
 - [x] Emulator UI checks cover long-list scrolling, selected values, panel dismissal and D-pad navigation.
 - [x] Navigation UI checks cover all five tabs in a narrow dock, compact rail focus and the light theme.
 - [x] Inspect emulator screenshots from the player UI artifact.
-- [ ] Generate and package the Baseline Profile and retain startup/scroll measurements.
-- [ ] Verify APK signature, ARMv7 libraries, TV metadata, OAuth callbacks and release version.
+- [x] Generate and package the Baseline Profile and retain startup/scroll measurements.
+- [x] Verify APK signature, ARMv7 libraries, TV metadata, OAuth callbacks and release version.
 - [ ] Install and test the Actions preview on the connected phone.
 - [ ] Obtain user approval before publication.
 - [ ] After approval, publish v0.9.24 through Actions and compare the final artifact, public APK and signing certificate.

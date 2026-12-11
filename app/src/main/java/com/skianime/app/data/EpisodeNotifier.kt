@@ -35,10 +35,13 @@ class EpisodeNotifier(
             val key = "aired_${item.mediaId}"
             val seen = prefs.getInt(key, 0)
             if (aired <= seen) continue
-            prefs.edit().putInt(key, aired).apply()
 
-            if (item.progress < aired && aired == item.progress + 1) {
-                notify(item, aired)
+            if (item.progress >= aired) {
+                prefs.edit().putInt(key, aired).apply()
+                continue
+            }
+            if (notify(item, aired)) {
+                prefs.edit().putInt(key, aired).apply()
                 sent++
             }
         }
@@ -55,7 +58,7 @@ class EpisodeNotifier(
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    private fun notify(item: TrackedAnime, episode: Int) {
+    private fun notify(item: TrackedAnime, episode: Int): Boolean {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_ANIME_ID, item.mediaId)
@@ -76,9 +79,10 @@ class EpisodeNotifier(
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
 
-        runCatching {
+        return runCatching {
             NotificationManagerCompat.from(context).notify(item.mediaId, notification)
-        }
+            true
+        }.getOrDefault(false)
     }
 
     companion object {
