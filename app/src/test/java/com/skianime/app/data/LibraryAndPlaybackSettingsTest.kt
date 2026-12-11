@@ -50,11 +50,11 @@ class LibraryAndPlaybackSettingsTest {
         store.saveProgress(anime, 3, 90_000)
 
         val restored = WatchStore(context).progress(42)
-        assertEquals(90_000, restored?.positionMs)
-        assertEquals(1_440_000, restored?.durationMs)
+        assertEquals(90_000L, restored?.positionMs)
+        assertEquals(1_440_000L, restored?.durationMs)
 
         store.saveProgress(anime, 4, 0)
-        assertEquals(0, WatchStore(context).progress(42)?.durationMs)
+        assertEquals(0L, WatchStore(context).progress(42)?.durationMs)
     }
 
     @Test
