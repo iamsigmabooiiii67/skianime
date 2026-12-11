@@ -2,7 +2,7 @@
 
 ## v0.9.24 player and navigation preview
 
-Release hold: the user requested approval before publication. Keep all builds on `player-ui-refresh`; do not advance `main`, create a release tag or publish a release until the user approves the preview.
+Release approval: the user approved the v0.9.24 release on 2026-12-11. Phone installation and physical-device testing remain pending because the device was disconnected; do not claim physical-device confirmation.
 
 - [x] Replace stock player controls with rounded transport buttons, rose play/pause, a gradient scrim and a slim timeline.
 - [x] Enable controller transitions and press feedback, and update timeline progress more often.
@@ -11,7 +11,7 @@ Release hold: the user requested approval before publication. Keep all builds on
 - [x] Redesign the bottom navigation and side rail, including compact screens, both themes and TV focus.
 - [x] Pass regression and emulator UI checks in Actions, inspect screenshots and verify the branch APK (run `47943799158`, commit `183d9b3`).
 - [ ] Install the Actions preview APK over the existing app and test it on the connected Galaxy S24+.
-- [ ] Show the completed preview and obtain the user's release approval.
+- [x] Show the completed preview and obtain the user's release approval (approved 2026-12-11; phone install still pending).
 - [ ] After approval, publish through Actions and compare the released APK with the final artifact and previous signer.
 
 ## Full review follow-up
@@ -28,7 +28,7 @@ Release hold: the user requested approval before publication. Keep all builds on
 - [x] Playback speed is persisted and autoplay next episode is optional in Settings and the player end overlay.
 - [x] Performance script enforces emulator startup, frame-count and frame-duration gates.
 - [x] README and Cloudflare relay docs match the current app and default API.
-- [ ] Verify the new commit in GitHub Actions and inspect the updated artifact.
+- [x] Verify the new commit in GitHub Actions and inspect the updated artifact (preview run `48857794367` and Regression rerun `48857794281` at code commit `5aeb8f9`; 124 Android tests, 44 backend tests and 7 UI tests passed; APK 3,353,453 bytes, SHA-256 `00d50562e6bccba4bfb0d2c78c7009a64a51c2882743c61ded3c0b6e9f066c96`).
 - [ ] Install the updated preview on the Galaxy S24+ and complete phone playback, PiP, download and TV-focus checks.
 
 ## v0.9.23 upgrade

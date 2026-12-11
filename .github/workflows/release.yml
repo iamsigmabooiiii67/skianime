@@ -1,0 +1,169 @@
+name: Android release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and verify APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test source server and encrypted pairing
+        working-directory: source-server
+        run: npm test
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Read release version
+        id: version
+        run: |
+          VERSION=$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)"/\1/p' app/build.gradle.kts | head -n 1)
+          test -n "$VERSION"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match versionName $VERSION"
+            exit 1
+          fi
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install SDK packages
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Run regression tests
+        run: ./gradlew :app:testReleaseUnitTest --no-daemon --stacktrace
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: source-lookup-test-reports
+          path: |
+            app/build/reports/tests/testReleaseUnitTest/
+            app/build/test-results/testReleaseUnitTest/
+          if-no-files-found: ignore
+
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Generate app profile and measure optimized release
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          # Pixel Launcher ANR dialogs stole focus during the headless UI checks.
+          target: default
+          profile: pixel_6
+          cores: 2
+          ram-size: 4096M
+          disk-size: 4096M
+          disable-animations: true
+          enable-hw-keyboard: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            bash scripts/check-ui.sh
+            ./gradlew :app:generateReleaseBaselineProfile --no-daemon --stacktrace
+            ./gradlew :app:assembleRelease :baselineprofile:connectedBenchmarkReleaseAndroidTest -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY --no-daemon --stacktrace
+            python3 scripts/check-performance.py
+
+      - name: Upload profiles, measurements and R8 mapping
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: release-performance-and-mapping
+          path: |
+            app/src/**/baselineProfiles/
+            app/build/outputs/mapping/release/
+            baselineprofile/build/outputs/
+            performance-results.json
+          if-no-files-found: ignore
+
+      - name: Upload app UI checks and screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: player-ui-checks
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+            player-ui-screenshots/
+          if-no-files-found: ignore
+
+      - name: Verify release APK
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          CERT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)
+          test "$CERT" = "0eb25f4daac4b6d7625882e7fedab303c60b4ddf23390d03358f13d9422b6e35"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK" > "$RUNNER_TEMP/apk-badging.txt"
+          if grep -q 'application-debuggable' "$RUNNER_TEMP/apk-badging.txt"; then
+            echo "The release APK is debuggable."
+            exit 1
+          fi
+          if ! grep -q "native-code:.*armeabi-v7a" "$RUNNER_TEMP/apk-badging.txt"; then
+            echo "The universal APK is missing ARMv7 support."
+            exit 1
+          fi
+          if ! grep -q "uses-feature-not-required: name='android.hardware.touchscreen'" "$RUNNER_TEMP/apk-badging.txt"; then
+            echo "The APK requires touch input and may not install on Android TV."
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump xmltree --file AndroidManifest.xml "$APK" > "$RUNNER_TEMP/apk-manifest.txt"
+          if ! grep -q 'android.intent.category.LEANBACK_LAUNCHER' "$RUNNER_TEMP/apk-manifest.txt"; then
+            echo "The APK is missing its Android TV launcher entry."
+            exit 1
+          fi
+          for CALLBACK in com.skianime.app /anilist /mal; do
+            if ! grep -Fq "$CALLBACK" "$RUNNER_TEMP/apk-manifest.txt"; then
+              echo "The APK is missing an account callback: $CALLBACK"
+              exit 1
+            fi
+          done
+          sha256sum "$APK"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: skianime-universal-release
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Skianime ${{ github.ref_name }}
+          body_path: .github/release-notes.md
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: app/build/outputs/apk/release/app-release.apk

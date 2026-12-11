@@ -9,5 +9,7 @@ A redesigned player with rounded controls, a rose play button and settings built
 - Scroll every settings list so longer lists remain reachable on short landscape screens. Keep the player panel dark in both app themes.
 - Add matching offline playback settings with speed and subtitle controls.
 - Keep TV focus outlines and remote actions, and restore Settings focus when a panel closes. Remove duplicate skip buttons while the controls are visible.
+- Add a dedicated Downloads page, a local Library for favorites and list status, search history with paged results, Continue Watching progress with direct resume, saved playback speed and optional autoplay.
+- Fix backend 123Anime episode resolution to use the exact listed episode ID, expire stale anime and episode caches, and make new-episode notifications more reliable.
 
 GitHub Actions runs Android and backend regression tests, emulator UI checks with screenshots, Baseline Profile generation, startup/scroll measurements and release APK verification before publication. The universal APK supports ARMv7 and Android TV and uses the existing signing key.
