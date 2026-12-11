@@ -280,8 +280,8 @@ class AniListApi(
         """
 
         const val SCHEDULE_QUERY = """
-            query (${'$'}start: Int, ${'$'}end: Int) {
-              Page(page: 1, perPage: 50) {
+            query (${'$'}page: Int, ${'$'}start: Int, ${'$'}end: Int) {
+              Page(page: ${'$'}page, perPage: 50) {
                 airingSchedules(
                   airingAt_greater: ${'$'}start,
                   airingAt_lesser: ${'$'}end,
@@ -314,29 +314,8 @@ class AniListApi(
         """
 
         const val TRACKED_QUERY = """
-            query (${'$'}userId: Int) {
-              Page(page: 1, perPage: 50) {
-                mediaList(userId: ${'$'}userId, type: ANIME, status_in: [CURRENT, REPEATING]) {
-                  progress
-                  media {
-                    id
-                    title { romaji english }
-                    episodes
-                    status
-                    nextAiringEpisode { episode airingAt }
-                  }
-                }
-              }
-            }
-        """
-
-        const val SAVE_ENTRY_QUERY = """
-            mutation (${'$'}mediaId: Int, ${'$'}status: MediaListStatus, ${'$'}progress: Int) {
-              SaveMediaListEntry(mediaId: ${'$'}mediaId, status: ${'$'}status, progress: ${'$'}progress) {
-                id
-                status
-                progress
-             Page(page: ${'$'}page, perPage: 50) {
+            query (${'$'}userId: Int, ${'$'}page: Int) {
+              Page(page: ${'$'}page, perPage: 50) {
                 mediaList(userId: ${'$'}userId, type: ANIME, status_in: [CURRENT, REPEATING]) {
                   progress
                   media {
