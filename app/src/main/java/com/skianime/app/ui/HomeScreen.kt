@@ -58,7 +58,9 @@ import coil.compose.AsyncImage
 import com.skianime.app.AppContainer
 import com.skianime.app.data.Anime
 import com.skianime.app.data.ContinueEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,6 +90,7 @@ fun HomeScreen(
                 refreshing = false
             }
             .onFailure {
+                if (it is CancellationException) throw it
                 error = it.message ?: "Could not load anime"
                 loading = false
                 refreshing = false
@@ -97,6 +100,9 @@ fun HomeScreen(
     LaunchedEffect(attempt) {
         runCatching { container.repo.trending() }
             .onSuccess { trending = it }
+            .onFailure {
+                if (it is CancellationException) throw it
+            }
     }
 
     Scaffold(
@@ -309,11 +315,17 @@ private fun SpotlightCarousel(animes: List<Anime>, onOpen: (Int) -> Unit) {
 
     LaunchedEffect(pagerState, animes.size) {
         if (animes.size < 2) return@LaunchedEffect
-        while (true) {
-            delay(3500)
-            if (pagerState.isScrollInProgress) continue
-            val next = (pagerState.currentPage + 1) % animes.size
-            pagerState.animateScrollToPage(next)
+        try {
+            while (isActive) {
+                delay(3500)
+                if (!isActive || pagerState.isScrollInProgress) continue
+                val next = (pagerState.currentPage + 1) % animes.size
+                pagerState.animateScrollToPage(next)
+            }
+        } catch (_: CancellationException) {
+            // Home left the composition (tab switch or opening a title).
+        } catch (_: IllegalStateException) {
+            // The pager was disposed while an auto-scroll animation was running.
         }
     }
 

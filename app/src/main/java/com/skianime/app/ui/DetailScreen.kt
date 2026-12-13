@@ -84,6 +84,7 @@ import com.skianime.app.data.Episode
 import com.skianime.app.data.LibraryEntry
 import com.skianime.app.data.TrackService
 import com.skianime.app.data.TrackStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 
@@ -332,8 +333,14 @@ private fun DetailContent(
         if (listState.layoutInfo.visibleItemsInfo.none { it.key == focusedEpisode }) {
             listState.scrollToItem(index + 4 + if (epError == null) 0 else 1)
         }
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == focusedEpisode } }.first { it }
-        withFrameNanos { }
+        try {
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == focusedEpisode } }.first { it }
+            withFrameNanos { }
+        } catch (_: CancellationException) {
+            return@LaunchedEffect
+        } catch (_: IllegalStateException) {
+            return@LaunchedEffect
+        }
         requester.requestFocus()
     }
     LazyColumn(
