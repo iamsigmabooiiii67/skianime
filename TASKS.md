@@ -53,7 +53,7 @@ Release approval: the user approved the v0.9.24 release on 2026-12-11. Phone ins
 - [x] Persisted Solid/Glass interface style in Settings, with Solid as the default.
 - [x] Glass color schemes for dark and light themes, with an opaque fallback on TV, low-RAM and 32-bit devices.
 - [x] Glass borders on the navigation dock/rail and player panel, plus shared screen fade transitions and spring press motion in navigation.
-- [ ] Verify this batch in GitHub Actions on `player-ui-refresh` (do not publish a new version without approval).
+- [x] Verify this batch in GitHub Actions on `player-ui-refresh` (preview run `49156488874` at code commit `d4304bb`, strengthened glass rerun `49160590908` at `9742559`, pager-disposal guard run `49163205397` at `c60a40c`; latest APK 3,369,837 bytes, SHA-256 `0496a607648b9ebeaabf04b009f1f5d52109cf92870e1bf6fc4c732bf5079dec`). Do not publish a new version without approval.
 - [ ] Check glass readability, focus borders and frame times on the Galaxy S24+ and Android TV.
 
 ## v0.9.23 upgrade

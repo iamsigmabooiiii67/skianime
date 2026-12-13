@@ -13,5 +13,7 @@ A redesigned player with rounded controls, a rose play button and settings built
 - Fix backend 123Anime episode resolution to use the exact listed episode ID, expire stale anime and episode caches, and make new-episode notifications more reliable.
 - Add related seasons and recommendations on Detail, search and catalogue format/status filters, episode thumbnails, player sleep timer and screen lock, downloads storage totals, optional auto-downloads and calendar reminders.
 - Release assets now include SHA256SUMS.txt and build provenance attestation.
+- Add an optional glass interface style with translucent tinted surfaces, stronger borders, navigation sheen, a more translucent player panel and shared fade/spring motion. Solid remains the default.
+- Fix a Home spotlight pager disposal error that could appear when leaving the main menu during auto-scroll.
 
 GitHub Actions runs Android and backend regression tests, emulator UI checks with screenshots, Baseline Profile generation, startup/scroll measurements and release APK verification before publication. The universal APK supports ARMv7 and Android TV and uses the existing signing key.
