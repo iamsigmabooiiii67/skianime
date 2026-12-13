@@ -43,7 +43,7 @@ Release approval: the user approved the v0.9.24 release on 2026-12-11. Phone ins
 - [x] Deployment provider probe expanded to Boruto, Naruto and Demon Slayer cases.
 - [x] Removed the unregistered AnimeOnsen backend adapter, its tests and its media hosts.
 - [x] Release workflow now creates SHA256SUMS.txt and attestations; SHA256SUMS.txt was also uploaded to the published v0.9.24 release.
-- [ ] Verify this batch in GitHub Actions on `player-ui-refresh` (do not publish a new version without approval).
+- [x] Verify this batch in GitHub Actions on `player-ui-refresh` (preview run `49049112272` and Regression run `49049112244` at code commit `3cfa1a2`; 124 Android tests, 42 backend tests and 7 UI tests passed; APK 3,353,453 bytes, SHA-256 `1921cad11c1632688fc8eabf9a244e33c2ee6970970ac704b87abea5cf50aeca`). Do not publish a new version without approval.
 - [ ] Deploy the backend changes, including the exact-episode 123Anime fix, with the staged probe and service restart.
 - [ ] Install and test on the Galaxy S24+ and Android TV hardware.
 
