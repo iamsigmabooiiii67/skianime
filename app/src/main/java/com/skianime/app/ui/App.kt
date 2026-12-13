@@ -159,7 +159,8 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                         onBack = { navController.popBackStack() },
                         onPlay = { anime, episode ->
                             navController.navigate("player/${anime.id}/$episode")
-                        }
+                        },
+                        onOpenAnime = { id -> navController.navigate("detail/$id") }
                     )
                 }
 

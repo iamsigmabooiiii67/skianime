@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +53,9 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
     var submittedQuery by rememberSaveable { mutableStateOf("") }
     var attempt by remember { mutableIntStateOf(0) }
     var page by rememberSaveable { mutableIntStateOf(1) }
+    var yearFilter by rememberSaveable { mutableStateOf<Int?>(null) }
+    var formatFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var statusFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var endReached by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<Anime>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
@@ -77,11 +81,18 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
         if (!loading && !endReached) page++
     }
 
-    LaunchedEffect(submittedQuery, attempt, page) {
+    fun applySearchFilters() {
+        page = 1
+        endReached = false
+        results = emptyList()
+        attempt++
+    }
+
+    LaunchedEffect(submittedQuery, attempt, page, yearFilter, formatFilter, statusFilter) {
         if (submittedQuery.isEmpty()) return@LaunchedEffect
         loading = true
         error = null
-        runCatching { container.repo.search(submittedQuery, page) }
+        runCatching { container.repo.search(submittedQuery, page, yearFilter, formatFilter, statusFilter) }
             .onSuccess { pageResults ->
                 results = if (page == 1) pageResults else (results + pageResults).distinctBy { it.id }
                 endReached = pageResults.size < 24
@@ -135,6 +146,32 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
                     modifier = Modifier.weight(1f)
                 )
                 Button(onClick = { search() }, enabled = query.isNotBlank()) { Text("Search") }
+            }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(listOf<Int?>(null, 2026, 2025, 2024, 2023)) { year ->
+                    FilterChip(
+                        selected = yearFilter == year,
+                        onClick = { yearFilter = year; if (submittedQuery.isNotEmpty()) applySearchFilters() },
+                        label = { Text(year?.toString() ?: "Any year") }
+                    )
+                }
+                items(listOf<Pair<String?, String>>(null to "Any format", "TV" to "TV", "MOVIE" to "Movie", "OVA" to "OVA", "SPECIAL" to "Special")) { (value, label) ->
+                    FilterChip(
+                        selected = formatFilter == value,
+                        onClick = { formatFilter = value; if (submittedQuery.isNotEmpty()) applySearchFilters() },
+                        label = { Text(label) }
+                    )
+                }
+                items(listOf<Pair<String?, String>>(null to "Any status", "RELEASING" to "Releasing", "FINISHED" to "Finished", "NOT_YET_RELEASED" to "Upcoming")) { (value, label) ->
+                    FilterChip(
+                        selected = statusFilter == value,
+                        onClick = { statusFilter = value; if (submittedQuery.isNotEmpty()) applySearchFilters() },
+                        label = { Text(label) }
+                    )
+                }
             }
             if (submittedQuery.isEmpty()) {
                 if (history.isNotEmpty()) {

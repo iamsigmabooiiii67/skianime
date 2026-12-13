@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createAniZoneAdapter, hlsAudioKind } from "../src/providers/anizone.js";
-import { createAnimeOnsenAdapter } from "../src/providers/animeonsen.js";
 import { assertSafeUrl } from "../src/security.js";
 import { AppError } from "../src/errors.js";
 
@@ -28,7 +27,7 @@ test("AniZone follows the reviewed search, episode, player and HLS flow", async 
   const searchFixture = readFileSync(new URL("./fixtures/anizone-search.html", import.meta.url), "utf8");
   const episodeFixture = readFileSync(new URL("./fixtures/anizone-episodes.html", import.meta.url), "utf8");
   const playerFixture = readFileSync(new URL("./fixtures/anizone-player.html", import.meta.url), "utf8");
-  const hosts = new Set(["anizone.to", "www.animeonsen.xyz", "api.animeonsen.xyz", "search.animeonsen.xyz", "cdn.animeonsen.xyz"]);
+  const hosts = new Set(["anizone.to"]);
   const fetched = [];
   const fetchImpl = async (value) => {
     const url = new URL(value);
@@ -111,74 +110,10 @@ test("AniZone resolves the exact requested episode without waiting for catalogue
   assert.equal(fetched.includes("/anime/cowboy-bebop"), false);
 });
 
-function animeOnsenFixture({ stream = "https://cdn.animeonsen.xyz/video/hls/content-123/1/manifest.m3u8" } = {}) {
-  const secret = "test-provider-jwt";
-  const encodedSession = Buffer.from([...secret].map((character) => String.fromCharCode(character.charCodeAt(0) - 1)).join("")).toString("base64");
-  const home = '<meta name="ao-api-origin" content="https://api.animeonsen.xyz"><meta name="ao-search-origin" content="https://search.animeonsen.xyz"><meta name="ao-search-token" content="search-fixture-token">';
-  const calls = [];
-  const fetchImpl = async (value, options = {}) => {
-    const url = new URL(value);
-    calls.push({ url: url.toString(), options });
-    if (url.hostname === "www.animeonsen.xyz") {
-      return response(home, { headers: { "set-cookie": `ao.session=${encodedSession}; Path=/; SameSite=Strict` } });
-    }
-    if (url.hostname === "search.animeonsen.xyz") {
-      return response(JSON.stringify({ results: [{ hits: [{ content_id: "content-123", content_title_en: "Cowboy Bebop", content_title: "Cowboy Bebop" }] }] }), { headers: { "content-type": "application/json" } });
-    }
-    if (url.pathname.endsWith("/episodes")) return response(JSON.stringify({ "1": { contentTitle_episode_en: "Asteroid Blues" } }), { headers: { "content-type": "application/json" } });
-    if (url.pathname.endsWith("/video/1")) {
-      return response(JSON.stringify({
-        metadata: { subtitles: { "en-US": "English" } },
-        uri: { stream, subtitles: { "en-US": "https://api.animeonsen.xyz/v4/subtitles/content-123/en-US/1" } },
-      }), { headers: { "content-type": "application/json" } });
-    }
-    if (url.hostname === "cdn.animeonsen.xyz" && url.pathname.endsWith(".m3u8")) {
-      return response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=1280x720\n720/index.m3u8\n", { headers: { "content-type": "application/vnd.apple.mpegurl" } });
-    }
-    return response("not found", { status: 404 });
-  };
-  return { fetchImpl, calls, secret };
-}
-
-test("AnimeOnsen search, auth, HLS stream and subtitle mappings are tested", async () => {
-  const fixture = animeOnsenFixture();
-  const hosts = new Set(["www.animeonsen.xyz", "api.animeonsen.xyz", "search.animeonsen.xyz", "cdn.animeonsen.xyz"]);
-  const adapter = createAnimeOnsenAdapter({ fetchImpl: fixture.fetchImpl });
-  const result = await adapter.resolve(providerRequest, {
-    signal: new AbortController().signal,
-    mediaHosts: hosts,
-    maxRedirects: 2,
-    validateMediaUrl: mediaValidator(hosts),
-  });
-  assert.deepEqual(result.provider, { id: "animeonsen", name: "AnimeOnsen" });
-  assert.equal(result.stream.url, "https://cdn.animeonsen.xyz/video/hls/content-123/1/720/index.m3u8");
-  assert.equal(result.stream.audio, "sub");
-  assert.equal(result.stream.kind, "hls");
-  assert.deepEqual(result.stream.qualities, ["720p"]);
-  assert.deepEqual(result.stream.subtitles, [{ url: "https://api.animeonsen.xyz/v4/subtitles/content-123/en-US/1", label: "English", language: "en-US", isDefault: true, format: "vtt" }]);
-  assert.equal(fixture.calls.some(({ options }) => Object.entries(options.headers || {}).some(([name, value]) => name.toLowerCase() === "authorization" && value.includes(fixture.secret))), true);
-  assert.equal(JSON.stringify(result).includes(fixture.secret), false);
-});
-
-test("AnimeOnsen does not falsely advertise its DASH manifest as HLS or progressive", async () => {
-  const fixture = animeOnsenFixture({ stream: "https://cdn.animeonsen.xyz/video/mp4-dash/content-123/1/manifest.mpd" });
-  const hosts = new Set(["www.animeonsen.xyz", "api.animeonsen.xyz", "search.animeonsen.xyz", "cdn.animeonsen.xyz"]);
-  const adapter = createAnimeOnsenAdapter({ fetchImpl: fixture.fetchImpl });
-  await assert.rejects(() => adapter.resolve(providerRequest, {
-    signal: new AbortController().signal,
-    mediaHosts: hosts,
-    maxRedirects: 2,
-    validateMediaUrl: mediaValidator(hosts),
-  }), (error) => error instanceof AppError && error.code === "NO_STREAM");
-});
-
-test("both reviewed provider adapters refuse dub requests rather than returning a sub stream", async () => {
+test("AniZone refuses dub requests rather than returning a sub stream", async () => {
   const hosts = new Set(["anizone.to"]);
-  const { fetchImpl } = animeOnsenFixture();
   const anizone = createAniZoneAdapter({ fetchImpl: async () => { throw new Error("unexpected source call"); } });
-  const animeonsen = createAnimeOnsenAdapter({ fetchImpl });
   const input = { ...providerRequest, audio: "dub" };
   const context = { signal: new AbortController().signal, mediaHosts: hosts, validateMediaUrl: mediaValidator(hosts) };
   await assert.rejects(() => anizone.resolve(input, context), (error) => error instanceof AppError && error.code === "NO_STREAM");
-  await assert.rejects(() => animeonsen.resolve(input, context), (error) => error instanceof AppError && error.code === "NO_STREAM");
 });

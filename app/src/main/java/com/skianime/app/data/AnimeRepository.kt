@@ -31,13 +31,21 @@ class AnimeRepository(
     suspend fun catalog(
         page: Int,
         genre: String? = null,
-        sort: String = "POPULARITY_DESC"
-    ): List<Anime> = anilist.catalog(page, genre, sort)
+        sort: String = "POPULARITY_DESC",
+        format: String? = null,
+        status: String? = null
+    ): List<Anime> = anilist.catalog(page, genre, sort, format, status)
 
     suspend fun schedule(start: Long, end: Long): List<AiringEntry> =
         anilist.schedule(start, end)
 
-    suspend fun search(text: String, page: Int = 1): List<Anime> = anilist.search(text, page)
+    suspend fun search(
+        text: String,
+        page: Int = 1,
+        year: Int? = null,
+        format: String? = null,
+        status: String? = null
+    ): List<Anime> = anilist.search(text, page, year, format, status)
 
     suspend fun anime(id: Int): Anime {
         freshAnime(id)?.let { return it.value }

@@ -14,13 +14,20 @@ data class Anime(
     val genres: List<String> = emptyList(),
     val seasonYear: Int? = null,
     val format: String? = null,
-    val status: String? = null
+    val status: String? = null,
+    val relations: List<AnimeRelation> = emptyList(),
+    val recommendations: List<Anime> = emptyList()
 ) {
     val displayTitle: String
         get() = titleEnglish?.takeIf { it.isNotBlank() }
             ?: titleRomaji.takeIf { it.isNotBlank() }
             ?: titleNative.orEmpty()
 }
+
+data class AnimeRelation(
+    val type: String,
+    val anime: Anime
+)
 
 data class Episode(
     val number: Int,

@@ -40,9 +40,23 @@ class EpisodeNotifier(
                 prefs.edit().putInt(key, aired).apply()
                 continue
             }
-            if (notify(item, aired)) {
+            if (notifyAiring(item, aired)) {
                 prefs.edit().putInt(key, aired).apply()
                 sent++
+                if (settings.autoDownloadNextEpisode.value) {
+                    val folder = settings.downloadFolderUri.value
+                    if (folder.isNotBlank()) {
+                        val anime = Anime(id = item.mediaId, titleRomaji = item.title, episodes = item.episodes)
+                        EpisodeDownloads.enqueueBatch(
+                            context,
+                            anime,
+                            listOf(aired),
+                            settings.audioPreference.value,
+                            "auto",
+                            folder
+                        )
+                    }
+                }
             }
         }
         return sent
@@ -58,7 +72,7 @@ class EpisodeNotifier(
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    private fun notify(item: TrackedAnime, episode: Int): Boolean {
+    internal fun notifyAiring(item: TrackedAnime, episode: Int): Boolean {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_ANIME_ID, item.mediaId)

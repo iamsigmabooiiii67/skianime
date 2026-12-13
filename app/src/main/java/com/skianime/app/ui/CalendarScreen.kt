@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.skianime.app.AppContainer
 import com.skianime.app.data.AiringEntry
+import com.skianime.app.data.EpisodeReminders
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -203,8 +205,10 @@ private fun DayHeader(index: Int, day: DaySchedule) {
 
 @Composable
 private fun AiringRow(entry: AiringEntry, onOpen: () -> Unit) {
-    val time = DateFormat.getTimeFormat(LocalContext.current)
+    val context = LocalContext.current
+    val time = DateFormat.getTimeFormat(context)
         .format(Date(entry.airingAt * 1000))
+    val future = entry.airingAt * 1000 > System.currentTimeMillis()
 
     Card(
         onClick = onOpen,
@@ -245,6 +249,19 @@ private fun AiringRow(entry: AiringEntry, onOpen: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (future) {
+                    TextButton(
+                        onClick = {
+                            EpisodeReminders.schedule(
+                                context,
+                                entry.anime.id,
+                                entry.episode,
+                                entry.anime.displayTitle,
+                                entry.airingAt
+                            )
+                        }
+                    ) { Text("Remind me") }
+                }
             }
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,

@@ -93,6 +93,49 @@ fun DownloadsScreen(
                             )
                         }
                     }
+                    val byShow = downloads
+                        .filter { it.state == DownloadState.COMPLETE }
+                        .groupBy { it.anime.id }
+                        .entries
+                        .map { (animeId, entriesForShow) ->
+                            val title = entriesForShow.firstOrNull()?.anime?.displayTitle.orEmpty()
+                            title to entriesForShow.sumOf { it.bytes }
+                        }
+                        .sortedByDescending { it.second }
+                        .take(5)
+                    if (byShow.isNotEmpty()) {
+                        Text(
+                            byShow.joinToString("\n") { (title, bytes) -> "$title · ${formatDownloadBytes(bytes)}" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                downloads.filter {
+                                    it.state == DownloadState.PAUSED || it.state == DownloadState.FAILED
+                                }.forEach { EpisodeDownloads.resume(context, it.id) }
+                            }
+                        ) { Text("Resume paused") }
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    downloads.filter {
+                                        it.state == DownloadState.COMPLETE ||
+                                            it.state == DownloadState.FAILED ||
+                                            it.state == DownloadState.CANCELLED
+                                    }.forEach { finished ->
+                                        try {
+                                            EpisodeDownloads.remove(context, finished.id)
+                                        } catch (failure: java.io.IOException) {
+                                            Toast.makeText(context, failure.message, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            }
+                        ) { Text("Clear finished") }
+                    }
                 }
             }
             if (filtered.isEmpty()) {

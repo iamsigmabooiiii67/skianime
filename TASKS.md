@@ -12,7 +12,7 @@ Release approval: the user approved the v0.9.24 release on 2026-12-11. Phone ins
 - [x] Pass regression and emulator UI checks in Actions, inspect screenshots and verify the branch APK (run `47943799158`, commit `183d9b3`).
 - [ ] Install the Actions preview APK over the existing app and test it on the connected Galaxy S24+.
 - [x] Show the completed preview and obtain the user's release approval (approved 2026-12-11; phone install still pending).
-- [ ] After approval, publish through Actions and compare the released APK with the final artifact and previous signer.
+- [x] After approval, publish through Actions and compare the released APK with the final artifact and previous signer (release workflow `48876695800` at `9cfc178`; published asset 3,353,453 bytes, SHA-256 `f32bcbf542b8b2b525f9865490bd52de0d484eb67abddb85a6c4a8922c2deb4a`, signer matches v0.9.23).
 
 ## Full review follow-up
 
@@ -30,6 +30,22 @@ Release approval: the user approved the v0.9.24 release on 2026-12-11. Phone ins
 - [x] README and Cloudflare relay docs match the current app and default API.
 - [x] Verify the new commit in GitHub Actions and inspect the updated artifact (preview run `48857794367` and Regression rerun `48857794281` at code commit `5aeb8f9`; 124 Android tests, 44 backend tests and 7 UI tests passed; APK 3,353,453 bytes, SHA-256 `00d50562e6bccba4bfb0d2c78c7009a64a51c2882743c61ded3c0b6e9f066c96`).
 - [ ] Install the updated preview on the Galaxy S24+ and complete phone playback, PiP, download and TV-focus checks.
+
+## Post-release batch
+
+- [x] AniList relations and recommendations on Detail, with navigation to related titles.
+- [x] Search year/format/status filters and Catalogue format/status filters.
+- [x] Episode thumbnails in the Detail episode list when providers supply artwork.
+- [x] Player sleep timer and screen lock for online and offline playback.
+- [x] Downloads storage subtotals by show plus Resume paused and Clear finished actions.
+- [x] Optional auto-download of new tracked episodes after an AniList alert.
+- [x] Calendar per-episode reminders scheduled with WorkManager.
+- [x] Deployment provider probe expanded to Boruto, Naruto and Demon Slayer cases.
+- [x] Removed the unregistered AnimeOnsen backend adapter, its tests and its media hosts.
+- [x] Release workflow now creates SHA256SUMS.txt and attestations; SHA256SUMS.txt was also uploaded to the published v0.9.24 release.
+- [ ] Verify this batch in GitHub Actions on `player-ui-refresh` (do not publish a new version without approval).
+- [ ] Deploy the backend changes, including the exact-episode 123Anime fix, with the staged probe and service restart.
+- [ ] Install and test on the Galaxy S24+ and Android TV hardware.
 
 ## v0.9.23 upgrade
 

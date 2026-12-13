@@ -48,20 +48,22 @@ import kotlinx.coroutines.CancellationException
 @Composable
 fun CatalogScreen(container: AppContainer, onOpen: (Int) -> Unit) {
     var genre by rememberSaveable { mutableStateOf<String?>(null) }
+    var formatFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var statusFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var sort by rememberSaveable { mutableStateOf("POPULARITY_DESC") }
     var sortMenu by remember { mutableStateOf(false) }
-    var items by remember(genre, sort) { mutableStateOf<List<Anime>>(emptyList()) }
-    var nextPage by remember(genre, sort) { mutableIntStateOf(1) }
-    var attempt by remember(genre, sort) { mutableIntStateOf(0) }
-    var loading by remember(genre, sort) { mutableStateOf(true) }
-    var endReached by remember(genre, sort) { mutableStateOf(false) }
-    var error by remember(genre, sort) { mutableStateOf<String?>(null) }
+    var items by remember(genre, sort, formatFilter, statusFilter) { mutableStateOf<List<Anime>>(emptyList()) }
+    var nextPage by remember(genre, sort, formatFilter, statusFilter) { mutableIntStateOf(1) }
+    var attempt by remember(genre, sort, formatFilter, statusFilter) { mutableIntStateOf(0) }
+    var loading by remember(genre, sort, formatFilter, statusFilter) { mutableStateOf(true) }
+    var endReached by remember(genre, sort, formatFilter, statusFilter) { mutableStateOf(false) }
+    var error by remember(genre, sort, formatFilter, statusFilter) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(genre, sort, nextPage, attempt) {
+    LaunchedEffect(genre, sort, formatFilter, statusFilter, nextPage, attempt) {
         if (endReached) return@LaunchedEffect
         loading = true
         error = null
-        runCatching { container.repo.catalog(nextPage, genre, sort) }
+        runCatching { container.repo.catalog(nextPage, genre, sort, formatFilter, statusFilter) }
             .onSuccess { page ->
                 items = (items + page).distinctBy { it.id }
                 endReached = page.size < PAGE_SIZE
@@ -94,6 +96,25 @@ fun CatalogScreen(container: AppContainer, onOpen: (Int) -> Unit) {
                     FilterChip(
                         selected = genre == label,
                         onClick = { genre = if (genre == label) null else label },
+                        label = { Text(label) }
+                    )
+                }
+            }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(listOf<Pair<String?, String>>(null to "Any format", "TV" to "TV", "MOVIE" to "Movie", "OVA" to "OVA", "SPECIAL" to "Special", "MUSIC" to "Music")) { (value, label) ->
+                    FilterChip(
+                        selected = formatFilter == value,
+                        onClick = { formatFilter = value },
+                        label = { Text(label) }
+                    )
+                }
+                items(listOf<Pair<String?, String>>(null to "Any status", "RELEASING" to "Releasing", "FINISHED" to "Finished", "NOT_YET_RELEASED" to "Upcoming")) { (value, label) ->
+                    FilterChip(
+                        selected = statusFilter == value,
+                        onClick = { statusFilter = value },
                         label = { Text(label) }
                     )
                 }

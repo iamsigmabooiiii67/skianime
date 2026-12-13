@@ -37,12 +37,21 @@ class AniListApi(
         )
     }
 
-    suspend fun search(text: String, page: Int = 1): List<Anime> = withContext(Dispatchers.IO) {
+    suspend fun search(
+        text: String,
+        page: Int = 1,
+        year: Int? = null,
+        format: String? = null,
+        status: String? = null
+    ): List<Anime> = withContext(Dispatchers.IO) {
         requestPage(
             SEARCH_QUERY,
             buildJsonObject {
                 put("search", text)
                 put("page", page)
+                year?.let { put("seasonYear", it) }
+                format?.let { put("format", it) }
+                status?.let { put("status", it) }
             }
         )
     }
@@ -54,7 +63,9 @@ class AniListApi(
     suspend fun catalog(
         page: Int,
         genre: String? = null,
-        sort: String = "POPULARITY_DESC"
+        sort: String = "POPULARITY_DESC",
+        format: String? = null,
+        status: String? = null
     ): List<Anime> = withContext(Dispatchers.IO) {
         requestPage(
             CATALOG_QUERY,
@@ -62,6 +73,8 @@ class AniListApi(
                 put("page", page)
                 genre?.let { put("genre", it) }
                 put("sort", buildJsonArray { add(sort) })
+                format?.let { put("format", it) }
+                status?.let { put("status", it) }
             }
         )
     }
@@ -237,6 +250,41 @@ class AniListApi(
             seasonYear
             format
             status
+            relations {
+              edges {
+                relationType
+                node {
+                  id
+                  idMal
+                  title { romaji english native }
+                  coverImage { large extraLarge }
+                  bannerImage
+                  episodes
+                  averageScore
+                  genres
+                  seasonYear
+                  format
+                  status
+                }
+              }
+            }
+            recommendations(sort: RATING_DESC) {
+              nodes {
+                mediaRecommendation {
+                  id
+                  idMal
+                  title { romaji english native }
+                  coverImage { large extraLarge }
+                  bannerImage
+                  episodes
+                  averageScore
+                  genres
+                  seasonYear
+                  format
+                  status
+                }
+              }
+            }
         """
 
         const val SEASONAL_QUERY = """
@@ -250,9 +298,9 @@ class AniListApi(
         """
 
         const val SEARCH_QUERY = """
-            query (${'$'}search: String, ${'$'}page: Int) {
+            query (${'$'}search: String, ${'$'}page: Int, ${'$'}seasonYear: Int, ${'$'}format: MediaFormat, ${'$'}status: MediaStatus) {
               Page(page: ${'$'}page, perPage: 24) {
-                media(search: ${'$'}search, type: ANIME, sort: SEARCH_MATCH) {
+                media(search: ${'$'}search, type: ANIME, sort: SEARCH_MATCH, seasonYear: ${'$'}seasonYear, format: ${'$'}format, status: ${'$'}status) {
                   $MEDIA_FIELDS
                 }
               }
@@ -270,9 +318,9 @@ class AniListApi(
         """
 
         const val CATALOG_QUERY = """
-            query (${'$'}page: Int, ${'$'}genre: String, ${'$'}sort: [MediaSort]) {
+            query (${'$'}page: Int, ${'$'}genre: String, ${'$'}sort: [MediaSort], ${'$'}format: MediaFormat, ${'$'}status: MediaStatus) {
               Page(page: ${'$'}page, perPage: 30) {
-                media(type: ANIME, genre: ${'$'}genre, sort: ${'$'}sort) {
+                media(type: ANIME, genre: ${'$'}genre, sort: ${'$'}sort, format: ${'$'}format, status: ${'$'}status) {
                   $MEDIA_FIELDS
                 }
               }
@@ -423,7 +471,30 @@ private data class AniListMedia(
     val seasonYear: Int? = null,
     val format: String? = null,
     val status: String? = null,
-    val nextAiringEpisode: AniListAiring? = null
+    val nextAiringEpisode: AniListAiring? = null,
+    val relations: AniListRelations? = null,
+    val recommendations: AniListRecommendations? = null
+)
+
+@Serializable
+private data class AniListRelations(
+    val edges: List<AniListRelationEdge> = emptyList()
+)
+
+@Serializable
+private data class AniListRelationEdge(
+    val relationType: String? = null,
+    val node: AniListMedia? = null
+)
+
+@Serializable
+private data class AniListRecommendations(
+    val nodes: List<AniListRecommendation> = emptyList()
+)
+
+@Serializable
+private data class AniListRecommendation(
+    val mediaRecommendation: AniListMedia? = null
 )
 
 @Serializable
@@ -456,5 +527,10 @@ private fun AniListMedia.toAnime(): Anime = Anime(
     genres = genres,
     seasonYear = seasonYear,
     format = format,
-    status = status
+    status = status,
+    relations = relations?.edges.orEmpty().mapNotNull { edge ->
+        val node = edge.node ?: return@mapNotNull null
+        AnimeRelation(edge.relationType.orEmpty(), node.toAnime())
+    },
+    recommendations = recommendations?.nodes.orEmpty().mapNotNull { it.mediaRecommendation?.toAnime() }
 )

@@ -72,6 +72,7 @@ fun SettingsScreen(
     val downloads by container.downloads.entries.collectAsStateWithLifecycle()
     val cacheMb by container.settings.playbackCacheMb.collectAsStateWithLifecycle()
     val cacheStatus by container.playbackCache.status.collectAsStateWithLifecycle()
+    val autoDownload by container.settings.autoDownloadNextEpisode.collectAsStateWithLifecycle()
     val wifiOnly by container.settings.downloadWifiOnly.collectAsStateWithLifecycle()
     val downloadLimit by container.settings.downloadConcurrency.collectAsStateWithLifecycle()
 
@@ -272,6 +273,12 @@ fun SettingsScreen(
             }
 
             SettingsSection("Downloads") {
+                PreferenceSwitch(
+                    title = "Auto-download new episodes",
+                    description = "Download the next AniList episode after its alert, using the saved folder, audio and automatic quality.",
+                    checked = autoDownload,
+                    onCheckedChange = container.settings::setAutoDownloadNextEpisode
+                )
                 PreferenceSwitch(
                     title = "Wi-Fi / unmetered downloads only",
                     description = "Wait for an unmetered Wi-Fi or Ethernet connection. Changing this requeues active downloads without discarding saved files.",

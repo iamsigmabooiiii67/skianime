@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -91,7 +92,8 @@ fun DetailScreen(
     container: AppContainer,
     animeId: Int,
     onBack: () -> Unit,
-    onPlay: (Anime, Int) -> Unit
+    onPlay: (Anime, Int) -> Unit,
+    onOpenAnime: (Int) -> Unit = {}
 ) {
     var anime by remember { mutableStateOf<Anime?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -227,6 +229,7 @@ fun DetailScreen(
                         downloadChoice = DownloadChoice(episode, audioPreference, "auto")
                     },
                     onTrack = { showTrack = true },
+                    onOpenAnime = onOpenAnime,
                     libraryEntry = libraryEntry,
                     onToggleFavorite = {
                         container.library.setFavorite(current, libraryEntry?.favorite != true)
@@ -311,6 +314,7 @@ private fun DetailContent(
     onPlay: (Int) -> Unit,
     onDownload: (Int) -> Unit,
     onTrack: () -> Unit,
+    onOpenAnime: (Int) -> Unit,
     libraryEntry: LibraryEntry?,
     onToggleFavorite: () -> Unit,
     onLibraryStatus: (TrackStatus?) -> Unit,
@@ -340,6 +344,48 @@ private fun DetailContent(
 
         item {
             ExpandableDescription(anime.description)
+        }
+
+        if (anime.relations.isNotEmpty() || anime.recommendations.isNotEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    if (anime.relations.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionHeader("Related", "Seasons and linked titles")
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(anime.relations, key = { "relation-${it.anime.id}-${it.type}" }) { relation ->
+                                    Column(Modifier.width(124.dp)) {
+                                        AnimeCard(relation.anime, onClick = { onOpenAnime(relation.anime.id) })
+                                        Text(
+                                            relationLabel(relation.type),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (anime.recommendations.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionHeader("Recommendations", "More like this")
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(anime.recommendations, key = { "recommendation-${it.id}" }) { recommended ->
+                                    Box(Modifier.width(124.dp)) {
+                                        AnimeCard(recommended, onClick = { onOpenAnime(recommended.id) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         item {
@@ -449,6 +495,19 @@ private fun DetailContent(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (!episode.image.isNullOrBlank()) {
+                        AsyncImage(
+                            model = episode.image,
+                            contentDescription = episode.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .width(64.dp)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (isWatched) {
@@ -562,6 +621,9 @@ private fun ExpandableDescription(raw: String?) {
         }
     }
 }
+
+private fun relationLabel(type: String): String =
+    type.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
 
 private fun cleanDescription(raw: String): String = raw.replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
     .replace(Regex("""</p>""", RegexOption.IGNORE_CASE), "\n\n")

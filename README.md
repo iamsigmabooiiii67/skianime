@@ -20,10 +20,10 @@ Episode playback and downloads first resolve sources through `https://api.banime
 
 - Seasonal charts from AniList, sorted by popularity
 - Trending spotlight carousel with the top 5 shows, auto-advancing
-- Full catalogue browser with genre filters, sort options, and endless scrolling
-- Weekly airing calendar with a day picker and local airing times
-- Search across AniList's catalogue, with saved history, quick suggestions and paged results
-- Detail screen with cover, score, genres, and synopsis
+- Full catalogue browser with genre, format and status filters, sort options, and endless scrolling
+- Weekly airing calendar with a day picker, local airing times and per-episode reminders
+- Search across AniList's catalogue, with saved history, quick suggestions, year/format/status filters and paged results
+- Detail screen with cover, score, genres, synopsis, related seasons and recommendations
 - Episode lists from built-in providers and AniList episode counts
 - Source resolution through the server, with eight built-in providers as fallback
 - Source picker loaded from the server's provider catalog, with resolution timing
@@ -38,7 +38,7 @@ Episode playback and downloads first resolve sources through `https://api.banime
 - Sub and dub switching from the player or Settings
 - Automatic fallback to the next source when playback errors or never starts
 - Update checks against GitHub releases, with download and install from Settings
-- Continue watching with progress, remaining time, direct resume and removal; saved playback speed and optional autoplay
+- Continue watching with progress, remaining time, direct resume and removal; saved playback speed, optional autoplay, sleep timer and screen lock
 - Connect AniList or MyAnimeList through browser sign-in, then track a title on your own account
 - New episode notifications for shows on your AniList watching list
 - Material 3 UI with light, dark, and system theme modes, plus Material You dynamic color on Android 12+
@@ -49,7 +49,7 @@ Episode playback and downloads first resolve sources through `https://api.banime
 - Navigation rail on tablets and an Android TV launcher entry with remote-friendly focus
 - Watch-data export and import, so a reinstall does not lose progress
 - A download folder option for TVs without a system file picker
-- Resumable MP4 and HLS downloads, episode batches, unmetered-only transfers, concurrency controls and a dedicated Downloads page
+- Resumable MP4 and HLS downloads, episode batches, unmetered-only transfers, concurrency controls, a dedicated Downloads page with storage totals, and optional auto-download of new tracked episodes
 - Local Library with favorites and Planning, Watching, Completed, Paused or Dropped status, independent of AniList and MAL accounts
 - Shared playback cache with a configurable size limit
 - Saved subtitle size, background, timing and language/off preferences for online and offline playback
@@ -72,7 +72,7 @@ The SDK path is read from `local.properties` (not committed):
 sdk.dir=/path/to/Android/Sdk
 ```
 
-Builds use the committed key at `keystore/skianime.jks` so APKs from different CI runs share a signature and can update each other. The key is public and only meant to keep hobby builds installable; it is not a secret.
+Builds use the committed key at `keystore/skianime.jks` so APKs from different CI runs share a signature and can update each other. The key is public and only meant to keep hobby builds installable; it is not a secret. Moving to a private signing key would require existing installs to uninstall once and reinstall, so that change needs an explicit migration release.
 
 GitHub Actions builds the signed release APK and uploads it as the `skianime-universal-release` artifact. Published APKs are attached to GitHub releases for the in-app updater after release approval.
 

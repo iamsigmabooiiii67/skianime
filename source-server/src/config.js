@@ -28,9 +28,6 @@ const providerHosts = PROVIDERS.flatMap((provider) => provider.siteHosts);
 const defaultMediaHosts = [
   "anizone.to",
   "www.anizone.to",
-  "www.animeonsen.xyz",
-  "api.animeonsen.xyz",
-  "cdn.animeonsen.xyz",
   "api.anilight.live",
   "media.satella.buzz",
   "seiryuu.vid-cdn.xyz",

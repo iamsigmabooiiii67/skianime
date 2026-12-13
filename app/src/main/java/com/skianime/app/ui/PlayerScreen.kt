@@ -145,6 +145,8 @@ fun PlayerScreen(
     var speedIndex by remember(animeId, episode) {
         mutableIntStateOf(nearestSpeedIndex(container.settings.playbackSpeed.value))
     }
+    var sleepTimerMinutes by remember(animeId, episode) { mutableIntStateOf(0) }
+    var screenLocked by remember(animeId, episode) { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showControlsMenu by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -341,6 +343,8 @@ fun PlayerScreen(
                         onPlaybackSubtitles = { showSubtitleSheet = true },
                         controlsLocked = showControlsMenu || showSourceSheet || showSubtitleSheet ||
                             showQualitySheet || showSpeedSheet,
+                        sleepTimerMinutes = sleepTimerMinutes,
+                        touchLocked = screenLocked,
                         onSubtitleTracksChanged = { available, known ->
                             subtitles = available
                             subtitleTracksKnown = known
@@ -437,6 +441,16 @@ fun PlayerScreen(
                     nextEpisodeNumber()?.let(onNextEpisode)
                 }
             )
+        }
+
+        if (screenLocked) {
+            Button(
+                onClick = { screenLocked = false },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(16.dp)
+            ) { Text("Unlock") }
         }
 
         AnimatedVisibility(
@@ -556,7 +570,20 @@ fun PlayerScreen(
                     detail = speedLabel(PLAYBACK_SPEEDS[speedIndex]),
                     onClick = { showControlsMenu = false; showSpeedSheet = true }
                 )
+                PlayerPanelRow(
+                    label = "Sleep timer",
+                    detail = sleepTimerLabel(sleepTimerMinutes),
+                    onClick = { sleepTimerMinutes = nextSleepTimer(sleepTimerMinutes) }
+                )
             }
+            PlayerPanelRow(
+                label = "Screen lock",
+                detail = if (screenLocked) "On" else "Off",
+                onClick = {
+                    screenLocked = !screenLocked
+                    showControlsMenu = false
+                }
+            )
             PlayerPanelRow(
                 label = "Sources",
                 detail = container.repo.sourceName(sources?.provider),
@@ -680,6 +707,8 @@ fun OfflinePlayerScreen(
             var speed by remember(source) { mutableStateOf(container.settings.playbackSpeed.value) }
             var ended by remember(source) { mutableStateOf(false) }
             var restartToken by remember(source) { mutableIntStateOf(0) }
+            var sleepTimerMinutes by remember(source) { mutableIntStateOf(0) }
+            var screenLocked by remember(source) { mutableStateOf(false) }
             val nextDownload = downloads.firstOrNull {
                 it.anime.id == entry.anime.id && it.episode == entry.episode + 1 &&
                     it.state == com.skianime.app.data.DownloadState.COMPLETE
@@ -702,6 +731,8 @@ fun OfflinePlayerScreen(
                 onPlaybackOptions = { showOptions = true },
                 onPlaybackSubtitles = { showSubtitles = true },
                 controlsLocked = showOptions || showSubtitles || showSpeed,
+                sleepTimerMinutes = sleepTimerMinutes,
+                touchLocked = screenLocked,
                 onSubtitleTracksChanged = { available, known ->
                     subtitles = available
                     tracksKnown = known
@@ -732,6 +763,13 @@ fun OfflinePlayerScreen(
                     PlayerPanelRow("Playback speed", speedLabel(speed), onClick = {
                         showOptions = false
                         showSpeed = true
+                    })
+                    PlayerPanelRow("Sleep timer", sleepTimerLabel(sleepTimerMinutes), onClick = {
+                        sleepTimerMinutes = nextSleepTimer(sleepTimerMinutes)
+                    })
+                    PlayerPanelRow("Screen lock", if (screenLocked) "On" else "Off", onClick = {
+                        screenLocked = !screenLocked
+                        showOptions = false
                     })
                     Text(
                         "Playing a downloaded episode",
@@ -777,6 +815,15 @@ fun OfflinePlayerScreen(
                     },
                     onDismiss = { showSubtitles = false }
                 )
+            }
+            if (screenLocked) {
+                Button(
+                    onClick = { screenLocked = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(16.dp)
+                ) { Text("Unlock") }
             }
             AnimatedVisibility(
                 visible = controlsVisible && (LocalContext.current.findActivity() as? MainActivity)?.pipMode != true,
@@ -936,6 +983,8 @@ private fun VideoPlayer(
     onPlaybackSubtitles: (() -> Unit)? = null,
     onReduceQuality: () -> Unit = {},
     controlsLocked: Boolean = false,
+    sleepTimerMinutes: Int = 0,
+    touchLocked: Boolean = false,
     onSubtitleTracksChanged: (List<Subtitle>, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -996,6 +1045,7 @@ private fun VideoPlayer(
     val currentOnStarted by rememberUpdatedState(onStarted)
     val currentOnReduceQuality by rememberUpdatedState(onReduceQuality)
     val currentQuality by rememberUpdatedState(selectedVideoQualityId)
+    val currentTouchLocked by rememberUpdatedState(touchLocked)
 
     DisposableEffect(Unit) {
         val listener = object : Player.Listener {
@@ -1055,6 +1105,13 @@ private fun VideoPlayer(
         exoPlayer.playbackParameters = PlaybackParameters(
             if (holdFastForward) FAST_FORWARD_SPEED else playbackSpeed
         )
+    }
+
+    LaunchedEffect(sleepTimerMinutes) {
+        if (sleepTimerMinutes > 0) {
+            delay(sleepTimerMinutes * 60_000L)
+            exoPlayer.pause()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -1213,6 +1270,7 @@ private fun VideoPlayer(
                     )
 
                     setOnTouchListener { _, event ->
+                        if (currentTouchLocked) return@setOnTouchListener true
                         gestures.onTouchEvent(event)
                         if (event.actionMasked == MotionEvent.ACTION_UP ||
                             event.actionMasked == MotionEvent.ACTION_CANCEL
@@ -1253,9 +1311,9 @@ private fun VideoPlayer(
                         android.graphics.Color.BLACK, null))
                 }
                 view.setControllerAnimationEnabled(!inPip)
-                view.useController = !inPip
-                view.setControlsLocked(controlsLocked && !inPip)
-                if (inPip) view.hideController()
+                view.useController = !inPip && !touchLocked
+                view.setControlsLocked((controlsLocked || touchLocked) && !inPip)
+                if (inPip || touchLocked) view.hideController()
                 view.setSkipIntervals(skipIntervals)
                 view.setActiveSkip(activeSkip?.takeUnless { "${it.type}:${it.startSeconds}" in skippedSegments })
                 view.onOptions = { onPlaybackOptions?.invoke() }
@@ -1670,6 +1728,13 @@ private fun EmbedPlayer(
     }
 
     AndroidView(factory = { webView }, modifier = modifier)
+}
+
+private fun sleepTimerLabel(minutes: Int): String = if (minutes == 0) "Off" else "$minutes min"
+
+private fun nextSleepTimer(current: Int): Int {
+    val options = listOf(0, 15, 30, 60)
+    return options[(options.indexOf(current).coerceAtLeast(0) + 1) % options.size]
 }
 
 private fun nearestSpeedIndex(speed: Float): Int =

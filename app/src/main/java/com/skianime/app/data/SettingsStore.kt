@@ -49,6 +49,7 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
         MutableStateFlow(prefs.getString(KEY_DOWNLOAD_FOLDER, "").orEmpty())
     private val _searchHistory = MutableStateFlow(loadSearchHistory())
     private val _playbackCacheMb = MutableStateFlow(prefs.getInt("playback_cache_mb", 256).coerceIn(0, 2048))
+    private val _autoDownloadNextEpisode = MutableStateFlow(prefs.getBoolean("auto_download_next_episode", false))
     private val _downloadWifiOnly = MutableStateFlow(prefs.getBoolean("download_wifi_only", false))
     private val _downloadConcurrency = MutableStateFlow(prefs.getInt("download_concurrency", 1).coerceIn(1, 3))
     private val _subtitles = MutableStateFlow(SubtitlePreferences(
@@ -77,6 +78,7 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     val downloadFolderUri: StateFlow<String> = _downloadFolderUri.asStateFlow()
     val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
     val playbackCacheMb: StateFlow<Int> = _playbackCacheMb.asStateFlow()
+    val autoDownloadNextEpisode: StateFlow<Boolean> = _autoDownloadNextEpisode.asStateFlow()
     val downloadWifiOnly: StateFlow<Boolean> = _downloadWifiOnly.asStateFlow()
     val downloadConcurrency: StateFlow<Int> = _downloadConcurrency.asStateFlow()
     val subtitles: StateFlow<SubtitlePreferences> = _subtitles.asStateFlow()
@@ -88,6 +90,11 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
             .putFloat("subtitle_scale", safe.scale).putBoolean("subtitle_background", safe.background)
             .putInt("subtitle_offset", safe.offsetMs).apply()
         _subtitles.value = safe
+    }
+
+    fun setAutoDownloadNextEpisode(value: Boolean) {
+        prefs.edit().putBoolean("auto_download_next_episode", value).apply()
+        _autoDownloadNextEpisode.value = value
     }
 
     fun setDownloadWifiOnly(value: Boolean) {
