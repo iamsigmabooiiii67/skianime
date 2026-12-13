@@ -61,7 +61,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by container.settings.themeMode.collectAsStateWithLifecycle()
             val dynamicColor by container.settings.dynamicColor.collectAsStateWithLifecycle()
-            SkianimeTheme(themeMode = themeMode, dynamicColor = dynamicColor) {
+            val uiStyle by container.settings.uiStyle.collectAsStateWithLifecycle()
+            SkianimeTheme(themeMode = themeMode, dynamicColor = dynamicColor, uiStyle = uiStyle) {
                 SkianimeRoot(container, initialAnimeId = deepLinkAnime.value, accountCallback = accountCallback.value)
             }
         }

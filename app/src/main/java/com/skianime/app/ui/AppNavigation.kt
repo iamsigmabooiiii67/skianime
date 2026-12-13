@@ -1,7 +1,9 @@
 package com.skianime.app.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -47,6 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skianime.app.R
+import com.skianime.app.data.UiStyle
+import com.skianime.app.ui.theme.AppMotion
+import com.skianime.app.ui.theme.LocalUiStyle
 
 private data class NavigationDestination(val route: String, val label: String, val icon: Int)
 
@@ -62,12 +67,17 @@ internal fun isTopLevelRoute(route: String?): Boolean = destinations.any { it.ro
 
 @Composable
 internal fun AppNavigation(route: String?, rail: Boolean, onNavigate: (String) -> Unit) {
+    val glass = LocalUiStyle.current == UiStyle.GLASS
+    val surfaceBorder = BorderStroke(
+        1.dp,
+        if (glass) MaterialTheme.colorScheme.primary.copy(alpha = 0.38f) else MaterialTheme.colorScheme.outlineVariant
+    )
     if (rail) {
         Surface(
             modifier = Modifier.fillMaxHeight().safeDrawingPadding().padding(10.dp).width(88.dp),
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = surfaceBorder
         ) {
             BoxWithConstraints {
                 val compact = maxHeight < 400.dp
@@ -111,8 +121,8 @@ internal fun AppNavigation(route: String?, rail: Boolean, onNavigate: (String) -
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 6.dp
+            border = surfaceBorder,
+            shadowElevation = if (glass) 10.dp else 6.dp
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(6.dp).selectableGroup(),
@@ -145,13 +155,17 @@ private fun NavigationTile(
     val pressed by interaction.collectIsPressedAsState()
     val background by animateColorAsState(
         if (active || focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-        tween(160), label = "navigation-background"
+        tween(AppMotion.FastMs), label = "navigation-background"
     )
     val tint by animateColorAsState(
         if (active || focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        tween(160), label = "navigation-tint"
+        tween(AppMotion.FastMs), label = "navigation-tint"
     )
-    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, tween(100), label = "navigation-press")
+    val scale by animateFloatAsState(
+        if (pressed) 0.94f else 1f,
+        spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "navigation-press"
+    )
     Surface(
         onClick = onClick,
         interactionSource = interaction,

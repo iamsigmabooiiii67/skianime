@@ -48,6 +48,7 @@ import com.skianime.app.data.AudioPreference
 import com.skianime.app.data.EpisodeDownloads
 import com.skianime.app.data.InstallResult
 import com.skianime.app.data.ThemeMode
+import com.skianime.app.data.UiStyle
 import com.skianime.app.data.UpdateInfo
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +64,7 @@ fun SettingsScreen(
     val notificationsEnabled by container.settings.notificationsEnabled.collectAsStateWithLifecycle()
     val themeMode by container.settings.themeMode.collectAsStateWithLifecycle()
     val dynamicColor by container.settings.dynamicColor.collectAsStateWithLifecycle()
+    val uiStyle by container.settings.uiStyle.collectAsStateWithLifecycle()
     val audioPreference by container.settings.audioPreference.collectAsStateWithLifecycle()
     val autoSkipOpenings by container.settings.autoSkipOpenings.collectAsStateWithLifecycle()
     val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
@@ -193,6 +195,23 @@ fun SettingsScreen(
                         }
                     }
                 }
+                Text("Interface style", style = MaterialTheme.typography.labelLarge)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    UiStyle.entries.forEachIndexed { index, style ->
+                        SegmentedButton(
+                            selected = uiStyle == style,
+                            onClick = { container.settings.setUiStyle(style) },
+                            shape = SegmentedButtonDefaults.itemShape(index, UiStyle.entries.size)
+                        ) {
+                            Text(style.label)
+                        }
+                    }
+                }
+                Text(
+                    "Glass uses translucent surfaces. Solid keeps the current opaque look.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 PreferenceSwitch(
                     title = "Wallpaper colors",
                     description = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

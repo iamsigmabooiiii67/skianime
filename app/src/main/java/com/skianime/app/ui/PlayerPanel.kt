@@ -54,7 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.skianime.app.data.UiStyle
 import com.skianime.app.isTelevision
+import com.skianime.app.ui.theme.LocalUiStyle
 
 private val PlayerColors = darkColorScheme(
     primary = Color(0xFFFF6E9C),
@@ -75,6 +77,7 @@ internal fun PlayerPanel(
 ) {
     val closeFocus = remember { FocusRequester() }
     val isTv = LocalContext.current.isTelevision()
+    val glass = LocalUiStyle.current == UiStyle.GLASS
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -93,8 +96,13 @@ internal fun PlayerPanel(
                     modifier = Modifier.align(Alignment.CenterEnd).safeDrawingPadding()
                         .padding(12.dp).width(380.dp).fillMaxHeight(),
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = if (glass) MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+                        else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (glass) MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     shadowElevation = 8.dp
                 ) {
                     Column(Modifier.padding(16.dp)) {

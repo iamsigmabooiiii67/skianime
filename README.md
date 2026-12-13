@@ -41,7 +41,7 @@ Episode playback and downloads first resolve sources through `https://api.banime
 - Continue watching with progress, remaining time, direct resume and removal; saved playback speed, optional autoplay, sleep timer and screen lock
 - Connect AniList or MyAnimeList through browser sign-in, then track a title on your own account
 - New episode notifications for shows on your AniList watching list
-- Material 3 UI with light, dark, and system theme modes, plus Material You dynamic color on Android 12+
+- Material 3 UI with light, dark, and system theme modes, an optional glass interface style, and Material You dynamic color on Android 12+
 - Artwork cards, a rose accent palette, and grouped Settings with optional account help
 - S/play branding with adaptive launcher icons and Android 13+ themed icon support
 - Player opens in landscape and hides system bars while it runs

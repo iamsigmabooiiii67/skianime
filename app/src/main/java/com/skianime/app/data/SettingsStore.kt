@@ -11,6 +11,11 @@ enum class ThemeMode(val label: String) {
     DARK("Dark")
 }
 
+enum class UiStyle(val label: String) {
+    SOLID("Solid"),
+    GLASS("Glass")
+}
+
 class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(context)) {
     val providerHealth = ProviderHealth(context.applicationContext.getSharedPreferences("provider_health", Context.MODE_PRIVATE))
     private val prefs =
@@ -27,6 +32,9 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
             ?: ThemeMode.SYSTEM
     )
     private val _dynamicColor = MutableStateFlow(prefs.getBoolean(KEY_DYNAMIC_COLOR, false))
+    private val _uiStyle = MutableStateFlow(
+        UiStyle.entries.firstOrNull { it.name == prefs.getString(KEY_UI_STYLE, null) } ?: UiStyle.SOLID
+    )
     private val _audioPreference = MutableStateFlow(
         AudioPreference.entries.firstOrNull { it.name == prefs.getString(KEY_AUDIO, null) }
             ?: AudioPreference.SUB
@@ -67,6 +75,7 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     val notificationsEnabled: StateFlow<Boolean> = _notificationsEnabled.asStateFlow()
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
     val dynamicColor: StateFlow<Boolean> = _dynamicColor.asStateFlow()
+    val uiStyle: StateFlow<UiStyle> = _uiStyle.asStateFlow()
     val audioPreference: StateFlow<AudioPreference> = _audioPreference.asStateFlow()
     val autoSkipOpenings: StateFlow<Boolean> = _autoSkipOpenings.asStateFlow()
     val autoSkipEndings: StateFlow<Boolean> = _autoSkipEndings.asStateFlow()
@@ -134,6 +143,11 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     fun setDynamicColor(value: Boolean) {
         prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, value).apply()
         _dynamicColor.value = value
+    }
+
+    fun setUiStyle(value: UiStyle) {
+        prefs.edit().putString(KEY_UI_STYLE, value.name).apply()
+        _uiStyle.value = value
     }
 
     fun setAudioPreference(value: AudioPreference) {
@@ -212,6 +226,7 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
         const val KEY_NOTIFICATIONS = "notifications_enabled"
         const val KEY_THEME = "theme_mode"
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
+        const val KEY_UI_STYLE = "ui_style"
         const val KEY_AUDIO = "audio_preference"
         const val KEY_SKIP_OPENINGS = "auto_skip_openings"
         const val KEY_SKIP_ENDINGS = "auto_skip_endings"

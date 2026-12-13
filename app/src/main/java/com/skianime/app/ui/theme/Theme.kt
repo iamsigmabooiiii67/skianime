@@ -1,9 +1,11 @@
 package com.skianime.app.ui.theme
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
+import android.os.Process
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -14,7 +16,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -23,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.skianime.app.data.ThemeMode
+import com.skianime.app.data.UiStyle
+import com.skianime.app.isTelevision
 
 /**
  * The dark scheme is the real design: near-black plum surfaces so artwork carries the
@@ -88,6 +94,75 @@ private val LightColors = lightColorScheme(
     onError = Color(0xFFFFFFFF)
 )
 
+private val GlassDarkColors = darkColorScheme(
+    primary = Color(0xFFFF6E9C),
+    onPrimary = Color(0xFF3B0018),
+    primaryContainer = Color(0xCC5C1230),
+    onPrimaryContainer = Color(0xFFFFD9E4),
+    secondary = Color(0xFFD9B9C6),
+    onSecondary = Color(0xFF3B2530),
+    secondaryContainer = Color(0xBF4A3039),
+    onSecondaryContainer = Color(0xFFF6DCE5),
+    tertiary = Color(0xFF9AD8C8),
+    onTertiary = Color(0xFF00382D),
+    tertiaryContainer = Color(0xBF1E4D42),
+    onTertiaryContainer = Color(0xFFB8F0E0),
+    background = Color(0xFF0A0709),
+    onBackground = Color(0xFFF3E6EA),
+    surface = Color(0xFF0A0709),
+    onSurface = Color(0xFFF3E6EA),
+    surfaceVariant = Color(0xBF3A2C33),
+    onSurfaceVariant = Color(0xFFB9A5AE),
+    surfaceContainerLowest = Color(0xB3070405),
+    surfaceContainerLow = Color(0xCC120D10),
+    surfaceContainer = Color(0xBF181115),
+    surfaceContainerHigh = Color(0xC8221920),
+    surfaceContainerHighest = Color(0xD12C2229),
+    outline = Color(0xFF7A666F),
+    outlineVariant = Color(0x8C7A666F),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005)
+)
+
+private val GlassLightColors = lightColorScheme(
+    primary = Color(0xFFB01C4C),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xCCFFD9E3),
+    onPrimaryContainer = Color(0xFF3E001A),
+    secondary = Color(0xFF74565F),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xCCF6E3E8),
+    onSecondaryContainer = Color(0xFF23191C),
+    tertiary = Color(0xFF22695C),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xCC1E4D42),
+    onTertiaryContainer = Color(0xFF1F4D42),
+    background = Color(0xFFFFF7F9),
+    onBackground = Color(0xFF23191C),
+    surface = Color(0xFFFFF7F9),
+    onSurface = Color(0xFF23191C),
+    surfaceVariant = Color(0xBFF3DDE2),
+    onSurfaceVariant = Color(0xFF857378),
+    surfaceContainerLowest = Color(0xB3FFFFFF),
+    surfaceContainerLow = Color(0xCCFFF0F3),
+    surfaceContainer = Color(0xBFFCEAEE),
+    surfaceContainerHigh = Color(0xCCF6E3E8),
+    surfaceContainerHighest = Color(0xD9F0DDE2),
+    outline = Color(0xFF857378),
+    outlineVariant = Color(0x8C857378),
+    error = Color(0xFFB3261E),
+    onError = Color(0xFFFFFFFF)
+)
+
+val LocalUiStyle = compositionLocalOf { UiStyle.SOLID }
+
+object AppMotion {
+    const val FastMs = 160
+    const val ScreenEnterMs = 220
+    const val ScreenExitMs = 160
+    const val PanelMs = 200
+}
+
 // Softer corner language than stock Material, closer to a streaming app.
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
@@ -126,6 +201,7 @@ fun SkianimeTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     // Off by default: the brand palette is the point, wallpaper colours washed it out.
     dynamicColor: Boolean = false,
+    uiStyle: UiStyle = UiStyle.SOLID,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
@@ -133,16 +209,18 @@ fun SkianimeTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
+    val context = LocalContext.current
+    val constrained = rememberConstrainedDevice(context)
+    val useGlassScheme = uiStyle == UiStyle.GLASS && !constrained
 
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
 
-        darkTheme -> DarkColors
+        darkTheme -> if (useGlassScheme) GlassDarkColors else DarkColors
 
-        else -> LightColors
+        else -> if (useGlassScheme) GlassLightColors else LightColors
     }
 
     val view = LocalView.current
@@ -155,12 +233,20 @@ fun SkianimeTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        shapes = AppShapes,
-        typography = AppTypography,
-        content = content
-    )
+    CompositionLocalProvider(LocalUiStyle provides uiStyle) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            shapes = AppShapes,
+            typography = AppTypography,
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun rememberConstrainedDevice(context: Context): Boolean = androidx.compose.runtime.remember(context) {
+    val activityManager = context.getSystemService(ActivityManager::class.java)
+    context.isTelevision() || !Process.is64Bit() || activityManager?.isLowRamDevice == true
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

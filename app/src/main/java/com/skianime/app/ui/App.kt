@@ -1,5 +1,8 @@
 package com.skianime.app.ui
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +30,7 @@ import androidx.navigation.navArgument
 import com.skianime.app.AppContainer
 import com.skianime.app.data.UpdateInfo
 import com.skianime.app.isTelevision
+import com.skianime.app.ui.theme.AppMotion
 
 @Composable
 fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallback: Int = 0) {
@@ -84,7 +88,11 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
             NavHost(
                 navController = navController,
                 startDestination = "home",
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                enterTransition = { fadeIn(tween(AppMotion.ScreenEnterMs)) },
+                exitTransition = { fadeOut(tween(AppMotion.ScreenExitMs)) },
+                popEnterTransition = { fadeIn(tween(AppMotion.ScreenEnterMs)) },
+                popExitTransition = { fadeOut(tween(AppMotion.ScreenExitMs)) }
             ) {
                 composable("home") {
                     HomeScreen(

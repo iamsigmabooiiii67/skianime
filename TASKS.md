@@ -44,8 +44,17 @@ Release approval: the user approved the v0.9.24 release on 2026-12-11. Phone ins
 - [x] Removed the unregistered AnimeOnsen backend adapter, its tests and its media hosts.
 - [x] Release workflow now creates SHA256SUMS.txt and attestations; SHA256SUMS.txt was also uploaded to the published v0.9.24 release.
 - [x] Verify this batch in GitHub Actions on `player-ui-refresh` (preview run `49049112272` and Regression run `49049112244` at code commit `3cfa1a2`; 124 Android tests, 42 backend tests and 7 UI tests passed; APK 3,353,453 bytes, SHA-256 `1921cad11c1632688fc8eabf9a244e33c2ee6970970ac704b87abea5cf50aeca`). Do not publish a new version without approval.
+- [x] Publish v0.9.25 through Actions after approval (release run `49106788742` at `bf82aa4`; published asset 3,353,453 bytes, SHA-256 `124804c799d59822a3f392349500a1762f683ce699b78a9f7ee7f8c09125b49e`, signer matches v0.9.24).
 - [ ] Deploy the backend changes, including the exact-episode 123Anime fix, with the staged probe and service restart.
 - [ ] Install and test on the Galaxy S24+ and Android TV hardware.
+
+## Glass interface option
+
+- [x] Persisted Solid/Glass interface style in Settings, with Solid as the default.
+- [x] Glass color schemes for dark and light themes, with an opaque fallback on TV, low-RAM and 32-bit devices.
+- [x] Glass borders on the navigation dock/rail and player panel, plus shared screen fade transitions and spring press motion in navigation.
+- [ ] Verify this batch in GitHub Actions on `player-ui-refresh` (do not publish a new version without approval).
+- [ ] Check glass readability, focus borders and frame times on the Galaxy S24+ and Android TV.
 
 ## v0.9.23 upgrade
 

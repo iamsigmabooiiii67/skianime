@@ -62,9 +62,11 @@ class LibraryAndPlaybackSettingsTest {
         val settings = SettingsStore(context, testAccounts(context))
         settings.setPlaybackSpeed(1.5f)
         settings.setAutoplayNextEpisode(true)
+        settings.setUiStyle(UiStyle.GLASS)
 
         val restored = SettingsStore(context, testAccounts(context))
         assertEquals(1.5f, restored.playbackSpeed.value)
         assertTrue(restored.autoplayNextEpisode.value)
+        assertEquals(UiStyle.GLASS, restored.uiStyle.value)
     }
 }
