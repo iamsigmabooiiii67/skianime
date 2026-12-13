@@ -85,7 +85,7 @@ internal fun PlayerPanel(
         MaterialTheme(colorScheme = PlayerColors) {
             Box(Modifier.fillMaxSize()) {
                 Box(
-                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f))
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (glass) 0.28f else 0.4f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -96,11 +96,11 @@ internal fun PlayerPanel(
                     modifier = Modifier.align(Alignment.CenterEnd).safeDrawingPadding()
                         .padding(12.dp).width(380.dp).fillMaxHeight(),
                     shape = RoundedCornerShape(24.dp),
-                    color = if (glass) MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+                    color = if (glass) MaterialTheme.colorScheme.surface.copy(alpha = 0.68f)
                         else MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         1.dp,
-                        if (glass) MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+                        if (glass) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                         else MaterialTheme.colorScheme.outlineVariant
                     ),
                     shadowElevation = 8.dp

@@ -30,6 +30,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.skianime.app.data.UiStyle
+import com.skianime.app.ui.theme.LocalUiStyle
 
 @Composable
 internal fun ScreenTitle(title: String, subtitle: String) {
@@ -83,11 +85,16 @@ internal fun EmptyState(
 
 @Composable
 internal fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val glass = LocalUiStyle.current == UiStyle.GLASS
     Surface(
         modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(
+            1.dp,
+            if (glass) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.outlineVariant
+        )
     ) {
         Column(
             modifier = Modifier.padding(18.dp),

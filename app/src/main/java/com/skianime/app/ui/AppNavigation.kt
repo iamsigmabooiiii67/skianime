@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -37,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
@@ -70,7 +72,7 @@ internal fun AppNavigation(route: String?, rail: Boolean, onNavigate: (String) -
     val glass = LocalUiStyle.current == UiStyle.GLASS
     val surfaceBorder = BorderStroke(
         1.dp,
-        if (glass) MaterialTheme.colorScheme.primary.copy(alpha = 0.38f) else MaterialTheme.colorScheme.outlineVariant
+        if (glass) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
     )
     if (rail) {
         Surface(
@@ -83,7 +85,13 @@ internal fun AppNavigation(route: String?, rail: Boolean, onNavigate: (String) -
                 val compact = maxHeight < 400.dp
                 val showBrand = maxHeight >= 480.dp
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(6.dp),
+                    modifier = Modifier.fillMaxSize()
+                        .then(
+                            if (glass) Modifier.background(
+                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.Transparent))
+                            ) else Modifier
+                        )
+                        .padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -125,7 +133,13 @@ internal fun AppNavigation(route: String?, rail: Boolean, onNavigate: (String) -
             shadowElevation = if (glass) 10.dp else 6.dp
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(6.dp).selectableGroup(),
+                modifier = Modifier.fillMaxWidth()
+                    .then(
+                        if (glass) Modifier.background(
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.Transparent))
+                        ) else Modifier
+                    )
+                    .padding(6.dp).selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 destinations.forEach { destination ->
