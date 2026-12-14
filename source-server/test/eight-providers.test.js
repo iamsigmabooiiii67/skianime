@@ -28,9 +28,10 @@ const bilingual = [
   "video.m3u8",
 ].join("\n");
 
-test("registers exactly the eight built-in sources without advertising unverified sources", () => {
-  const providers = createProviders({ providerStatus: {} });
-  assert.deepEqual([...providers.keys()], ["anizone", "anihq", "anilight", "anikoto", "anicrush", "kickassanime", "anv", "123anime"]);
+test("unverified, unconfigured and restricted adapters stay out of the runtime catalog", () => {
+  const providers = createProviders({ providerStatus: { anihq: { audio: ["sub"] }, animeonsen: { audio: ["sub"] } } });
+  assert.ok(providers.has("animeonsen"));
+  assert.ok(!providers.has("anihq"));
   assert.ok([...providers.values()].every((provider) => provider.enabled === false));
 });
 

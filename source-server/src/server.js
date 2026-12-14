@@ -36,7 +36,7 @@ function setCors(request, response, origin) {
   const requested = request.headers.origin;
   if (requested && requested === origin) {
     response.setHeader("Access-Control-Allow-Origin", origin);
-    response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Range, If-Range");
+    response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Range, If-Range, X-Pairing-Secret");
     response.setHeader("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS");
     response.setHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Content-Type, Accept-Ranges, ETag");
     response.setHeader("Vary", "Origin");
@@ -106,7 +106,7 @@ function remoteKey(request, trustProxy) {
 
 export function createApp({
   config = loadConfig(),
-  providers = createProviders(),
+  providers = createProviders({ animeOnsen: config.animeOnsen }),
   fetchImpl = fetch,
   logger = console,
   resolverOptions = {},
@@ -136,11 +136,6 @@ export function createApp({
     const apiPath = path === "/api/health" || path.startsWith("/api/v1/") || path === "/api/proxy";
     const protectedPath = path.startsWith("/api/v1/") || path === "/api/proxy";
 
-    if (apiPath && request.headers["user-agent"] !== config.requiredUserAgent) {
-      sendJson(response, 403, { error: { code: "CLIENT_NOT_ALLOWED", message: "Unsupported client", retryable: false } }, requestId);
-      return;
-    }
-
     if (request.method === "OPTIONS") {
       response.statusCode = 204;
       response.end();
@@ -150,12 +145,24 @@ export function createApp({
       sendJson(response, 200, { ok: true, configured: config.configured }, requestId);
       return;
     }
+    if (protectedPath && !checkBearer(request, config.token)) {
+      sendJson(response, 401, { error: { code: "UNAUTHORIZED", message: "Authentication required", retryable: false } }, requestId);
+      return;
+    }
+    if (apiPath && request.headers["user-agent"] !== config.requiredUserAgent) {
+      sendJson(response, 403, { error: { code: "CLIENT_NOT_ALLOWED", message: "Unsupported client", retryable: false } }, requestId);
+      return;
+    }
+    if (protectedPath && [...parsed.searchParams.keys()].some((key) => path !== "/api/proxy" || !["url", "referer"].includes(key))) {
+      sendJson(response, 400, { error: { code: "INVALID_INPUT", message: "Unexpected query parameter", retryable: false } }, requestId);
+      return;
+    }
     if (path.startsWith("/api/v1/pair/") && request.method === "POST") {
       try {
         let body;
         try { body = JSON.parse(await readRequestBody(request, 64_000)); }
         catch { throw new AppError("INVALID_INPUT", "Invalid pairing request", 400, false); }
-        const token = String(request.headers.authorization || "").replace(/^Bearer /, "");
+        const token = request.headers["x-pairing-secret"] || "";
         const result = pairing.request(path.slice("/api/v1/pair/".length), body, token, remoteKey(request, config.trustProxy));
         sendJson(response, 200, result, requestId);
       } catch (error) {
@@ -163,10 +170,6 @@ export function createApp({
         logger.info?.(JSON.stringify({ event: "pairing_rejected", requestId, outcome: safe.body.error.code }));
         sendJson(response, safe.status, safe.body, requestId);
       }
-      return;
-    }
-    if (protectedPath && config.authRequired !== false && !checkBearer(request, config.token)) {
-      sendJson(response, 401, { error: { code: "UNAUTHORIZED", message: "Authentication required", retryable: false } }, requestId);
       return;
     }
     if (protectedPath && !(path === "/api/proxy" ? mediaRateLimiter : rateLimiter).allow(remoteKey(request, config.trustProxy))) {

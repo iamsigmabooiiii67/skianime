@@ -1,6 +1,49 @@
 {
-  "checkedAt": "2026-12-06T23:11:51.877Z",
+  "checkedAt": "2026-12-14T15:54:33.358Z",
   "providers": {
+    "anizone": {
+      "audio": [
+        "sub"
+      ],
+      "checks": [
+        {
+          "case": "boruto-92",
+          "episode": 92,
+          "audio": "sub",
+          "elapsedMs": 751,
+          "kind": "hls",
+          "host": "seiryuu.vid-cdn.xyz",
+          "subtitles": 8
+        },
+        {
+          "case": "naruto-1",
+          "episode": 1,
+          "audio": "sub",
+          "elapsedMs": 407,
+          "kind": "hls",
+          "host": "seiryuu.vid-cdn.xyz",
+          "subtitles": 2
+        },
+        {
+          "case": "demon-slayer-1",
+          "episode": 1,
+          "audio": "sub",
+          "elapsedMs": 675,
+          "kind": "hls",
+          "host": "seiryuu.vid-cdn.xyz",
+          "subtitles": 2
+        },
+        {
+          "case": "cowboy-bebop-2",
+          "episode": 2,
+          "audio": "sub",
+          "elapsedMs": 435,
+          "kind": "hls",
+          "host": "seiryuu.vid-cdn.xyz",
+          "subtitles": 5
+        }
+      ]
+    },
     "anilight": {
       "audio": [
         "sub",
@@ -8,40 +51,76 @@
       ],
       "checks": [
         {
+          "case": "boruto-92",
+          "episode": 92,
           "audio": "sub",
-          "elapsedMs": 682,
+          "elapsedMs": 1047,
           "kind": "progressive",
           "host": "media.satella.buzz",
           "subtitles": 8
         },
         {
+          "case": "boruto-92",
+          "episode": 92,
           "audio": "dub",
-          "elapsedMs": 1005,
+          "elapsedMs": 375,
           "kind": "progressive",
           "host": "media.satella.buzz",
           "subtitles": 8
-        }
-      ]
-    },
-    "123anime": {
-      "audio": [
-        "sub",
-        "dub"
-      ],
-      "checks": [
-        {
-          "audio": "sub",
-          "elapsedMs": 1780,
-          "kind": "hls",
-          "host": "eu-cdn1.dragonbyte.cc",
-          "subtitles": 0
         },
         {
+          "case": "naruto-1",
+          "episode": 1,
+          "audio": "sub",
+          "elapsedMs": 349,
+          "kind": "progressive",
+          "host": "media.satella.buzz",
+          "subtitles": 1
+        },
+        {
+          "case": "naruto-1",
+          "episode": 1,
           "audio": "dub",
-          "elapsedMs": 1444,
-          "kind": "hls",
-          "host": "eu-cdn1.dragonbyte.cc",
-          "subtitles": 0
+          "elapsedMs": 258,
+          "kind": "progressive",
+          "host": "media.satella.buzz",
+          "subtitles": 1
+        },
+        {
+          "case": "demon-slayer-1",
+          "episode": 1,
+          "audio": "sub",
+          "elapsedMs": 471,
+          "kind": "progressive",
+          "host": "media.satella.buzz",
+          "subtitles": 3
+        },
+        {
+          "case": "demon-slayer-1",
+          "episode": 1,
+          "audio": "dub",
+          "elapsedMs": 417,
+          "kind": "progressive",
+          "host": "media.satella.buzz",
+          "subtitles": 1
+        },
+        {
+          "case": "cowboy-bebop-2",
+          "episode": 2,
+          "audio": "sub",
+          "elapsedMs": 389,
+          "kind": "progressive",
+          "host": "media.satella.buzz",
+          "subtitles": 1
+        },
+        {
+          "case": "cowboy-bebop-2",
+          "episode": 2,
+          "audio": "dub",
+          "elapsedMs": 305,
+          "kind": "progressive",
+          "host": "media.satella.buzz",
+          "subtitles": 1
         }
       ]
     }

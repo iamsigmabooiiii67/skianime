@@ -40,7 +40,7 @@ test("AniZone follows the reviewed search, episode, player and HLS flow", async 
     }
     return response("not found", { status: 404 });
   };
-  const adapter = createAniZoneAdapter({ fetchImpl });
+  const adapter = createAniZoneAdapter({ fetchImpl, resolveDns: false });
   const result = await adapter.resolve(providerRequest, {
     signal: new AbortController().signal,
     mediaHosts: hosts,
@@ -82,7 +82,7 @@ test("AniZone rejects a master playlist whose selected audio track is explicitly
     }
     return response("not found", { status: 404 });
   };
-  const adapter = createAniZoneAdapter({ fetchImpl });
+  const adapter = createAniZoneAdapter({ fetchImpl, resolveDns: false });
   await assert.rejects(() => adapter.resolve(providerRequest, {
     signal: new AbortController().signal,
     mediaHosts: hosts,
@@ -94,7 +94,7 @@ test("AniZone resolves the exact requested episode without waiting for catalogue
   const search = readFileSync(new URL("./fixtures/anizone-search.html", import.meta.url), "utf8");
   const player = readFileSync(new URL("./fixtures/anizone-player.html", import.meta.url), "utf8");
   const fetched = [];
-  const adapter = createAniZoneAdapter({ fetchImpl: async (value) => {
+  const adapter = createAniZoneAdapter({ resolveDns: false, fetchImpl: async (value) => {
     const url = new URL(value);
     fetched.push(url.pathname);
     if (url.pathname === "/anime") return response(search);

@@ -94,18 +94,20 @@ test("health is public and provider/resolve/proxy routes require bearer authenti
   const health = await fetch(`${base}/api/health`, { headers: { "User-Agent": APP_USER_AGENT } });
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { ok: true, configured: true });
-  const wrongAgent = await fetch(`${base}/api/v1/providers`, { headers: { "User-Agent": "Mozilla/5.0" } });
+  const wrongAgent = await fetch(`${base}/api/v1/providers`, { headers: { "User-Agent": "Mozilla/5.0", Authorization: `Bearer ${TOKEN}` } });
   assert.equal(wrongAgent.status, 403);
   assert.equal((await wrongAgent.json()).error.code, "CLIENT_NOT_ALLOWED");
-  for (const url of ["/api/v1/providers", "/api/proxy?url=https%3A%2F%2Fmedia.example%2Fv.mp4&referer=https%3A%2F%2Fprovider.example%2Fp"]) {
-    const response = await fetch(`${base}${url}`, { headers: { "User-Agent": APP_USER_AGENT } });
+  for (const [method, url] of [["GET", "/api/v1/providers"], ["POST", "/api/v1/resolve"], ["POST", "/api/v1/pair/create"], ["GET", "/api/proxy"], ["HEAD", "/api/proxy"]]) {
+    const response = await fetch(`${base}${url}?token=${TOKEN}`, { method, headers: { "User-Agent": APP_USER_AGENT } });
     assert.equal(response.status, 401);
   }
+  const query = await fetch(`${base}/api/v1/providers?access_token=${TOKEN}`, { headers: { "User-Agent": APP_USER_AGENT, Authorization: `Bearer ${TOKEN}` } });
+  assert.equal(query.status, 400);
   const invalidToken = await fetch(`${base}/api/v1/providers`, { headers: { Authorization: "Bearer invalid", "User-Agent": APP_USER_AGENT } });
   assert.equal(invalidToken.status, 401);
 });
 
-test("explicit public mode serves protected routes without a bearer token", async (t) => {
+test("a legacy public configuration with no source token fails closed", async (t) => {
   const publicConfig = loadConfig({
     SOURCE_AUTH_MODE: "public",
     PUBLIC_BASE_URL: "https://api.banime.top",
@@ -116,10 +118,9 @@ test("explicit public mode serves protected routes without a bearer token", asyn
   const { server, base } = await start({ config: publicConfig });
   t.after(() => { server.closeAllConnections(); server.close(); });
   const health = await fetch(`${base}/api/health`, { headers: { "User-Agent": APP_USER_AGENT } });
-  assert.deepEqual(await health.json(), { ok: true, configured: true });
+  assert.deepEqual(await health.json(), { ok: true, configured: false });
   const catalog = await fetch(`${base}/api/v1/providers`, { headers: { "User-Agent": APP_USER_AGENT } });
-  assert.equal(catalog.status, 200);
-  assert.deepEqual((await catalog.json()).providers.map((provider) => provider.id), ["anizone"]);
+  assert.equal(catalog.status, 401);
 });
 
 test("returns supported providers and validates input and unsupported providers", async (t) => {

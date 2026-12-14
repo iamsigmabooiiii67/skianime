@@ -1,4 +1,5 @@
 import { assertSafeUrl } from "../security.js";
+import { TtlCache } from "../cache.js";
 import { finishStream } from "../media.js";
 import { requestTitles, titleScore } from "./common.js";
 import { createClient, attributes, stripTags, sourceItems, trackItems, safeSlug, notFound, noStream } from "./support.js";
@@ -33,14 +34,21 @@ export function create123AnimeAdapter(options = {}) {
   const site = createClient(options, new Set(["123animehub.cc"]), `${base}/`);
   const player = createClient(options, PLAYERS, "https://play2.echovideo.ru/");
   const xhr = { headers: { "X-Requested-With": "XMLHttpRequest" } };
+  const searches = new TtlCache(128);
+  const listings = new TtlCache(64);
   const provider = {
     id: "123anime", name: "123Anime", audio: ["sub", "dub"], languages: ["all"], implemented: true,
     siteHosts: new Set(["123animehub.cc", ...PLAYERS]),
     async resolve(input, context) {
       const candidates = new Map();
       for (const query of requestTitles(input).slice(0, 3)) {
-        const { value } = await site.json(`${base}/ajax/film/search?${new URLSearchParams({ keyword: query, _: String(Date.now()) })}`, context.signal, xhr);
-        for (const candidate of parse123Search(value.html)) {
+        let matches = searches.get(query);
+        if (!matches) {
+          const { value } = await site.json(`${base}/ajax/film/search?${new URLSearchParams({ keyword: query, _: String(Date.now()) })}`, context.signal, xhr);
+          matches = parse123Search(value.html).slice(0, 50);
+          if (matches.length) searches.set(query, matches, 180_000);
+        }
+        for (const candidate of matches) {
           if (candidate.audio !== input.audio) continue;
           const score = titleScore(requestTitles(input), candidate.titles);
           if (score >= 0.78) candidates.set(candidate.slug, { ...candidate, score });
@@ -49,18 +57,26 @@ export function create123AnimeAdapter(options = {}) {
       }
       if (!candidates.size) throw notFound();
       let listedEpisodes = false;
+      let foundEpisode = false;
       for (const candidate of [...candidates.values()].sort((a, b) => b.score - a.score).slice(0, 3)) {
         let episodeIds;
         try {
-          const { value } = await site.json(`${base}/ajax/film/sv?${new URLSearchParams({ id: candidate.slug })}`, context.signal, { ...xhr, referer: `${base}/anime/${candidate.slug}` });
+          let html = listings.get(candidate.slug);
+          if (!html) {
+            const { value } = await site.json(`${base}/ajax/film/sv?${new URLSearchParams({ id: candidate.slug })}`, context.signal, { ...xhr, referer: `${base}/anime/${candidate.slug}` });
+            html = value.html;
+            if (typeof html !== "string" || !html.includes("data-base")) continue;
+            if (html.length <= 256_000) listings.set(candidate.slug, html, 120_000);
+          }
           listedEpisodes = true;
-          episodeIds = parse123Episodes(value.html || "", candidate.slug, input.episode);
+          episodeIds = parse123Episodes(html, candidate.slug, input.episode);
         } catch (error) {
           if (context.signal?.aborted) throw error;
           continue;
         }
         if (!episodeIds.length) continue;
-        for (const variant of episodeIds) {
+        foundEpisode = true;
+        for (const variant of episodeIds.slice(0, 4)) {
           context.signal?.throwIfAborted();
           try {
             const { value } = await site.json(`${base}/ajax/episode/info?${new URLSearchParams({ epr: variant, ts: "1", _: String(Date.now()) })}`, context.signal, { ...xhr, referer: `${base}/anime/${candidate.slug}` });
@@ -84,7 +100,7 @@ export function create123AnimeAdapter(options = {}) {
           } catch (error) { if (context.signal?.aborted) throw error; }
         }
       }
-      throw listedEpisodes ? notFound() : noStream();
+      throw listedEpisodes && !foundEpisode ? notFound() : noStream();
     },
   };
   return provider;

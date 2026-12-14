@@ -1,5 +1,5 @@
 import { createAniZoneAdapter } from "./anizone.js";
-import { createAniHqAdapter } from "./anihq.js";
+import { createAnimeOnsenAdapter } from "./animeonsen.js";
 import { createAniLightAdapter } from "./anilight.js";
 import { createAnikotoAdapter } from "./anikoto.js";
 import { createAniCrushAdapter } from "./anicrush.js";
@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 export function createProviders(options = {}) {
   const adapters = [
     createAniZoneAdapter(options),
-    createAniHqAdapter(options),
+    createAnimeOnsenAdapter(options),
     createAniLightAdapter(options),
     createAnikotoAdapter(options),
     createAniCrushAdapter(options),
@@ -22,7 +22,7 @@ export function createProviders(options = {}) {
   const status = options.providerStatus || JSON.parse(readFileSync(new URL("../provider-status.json", import.meta.url), "utf8")).providers;
   for (const adapter of adapters) {
     adapter.verifiedAudio = (status[adapter.id]?.audio || []).filter((audio) => adapter.audio.includes(audio));
-    adapter.enabled = adapter.verifiedAudio.length > 0;
+    adapter.enabled = adapter.configured !== false && adapter.verifiedAudio.length > 0;
   }
   return new Map(adapters.map((adapter) => [adapter.id, adapter]));
 }

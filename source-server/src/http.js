@@ -37,6 +37,7 @@ export async function safeFetch(value, {
   let url = await assertSafeUrl(value, allowedHosts, { resolveDns });
   headers = { ...headers };
   for (let redirects = 0; ; redirects++) {
+    signal?.throwIfAborted();
     const response = await fetchImpl(url, {
       method,
       headers,
@@ -46,11 +47,11 @@ export async function safeFetch(value, {
     });
     if (!redirectStatuses.has(response.status)) return { response, url };
     const location = response.headers.get("location");
+    await response.body?.cancel?.().catch(() => {});
     if (!location || redirects >= maxRedirects) {
       throw new AppError("UPSTREAM_REDIRECT", "The upstream redirect chain is not allowed", 502, true);
     }
     const next = new URL(location, url);
-    await response.body?.cancel?.().catch(() => {});
     const validated = await assertSafeUrl(next, allowedHosts, { resolveDns });
     if (validated.origin !== url.origin) {
       for (const name of Object.keys(headers)) if (/^(?:cookie|authorization|x-source-session)$/i.test(name)) delete headers[name];
@@ -67,7 +68,7 @@ export async function fetchText(value, options = {}) {
   const result = await safeFetch(value, options);
   const body = await readResponseBody(result.response, options.maxBody || 1_500_000);
   if (!result.response.ok) {
-    if (result.response.status === 403) throw new AppError("UPSTREAM_BLOCKED", "The provider is blocking this server", 503, true);
+    if (result.response.status === 403) throw new AppError("UPSTREAM_BLOCKED", "The provider is blocking this server", 502, true);
     throw new AppError("UPSTREAM_HTTP", "The provider returned an unavailable response", 502, true);
   }
   return { text: body.toString("utf8"), response: result.response, url: result.url };

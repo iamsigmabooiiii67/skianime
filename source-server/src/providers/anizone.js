@@ -1,7 +1,9 @@
 import { AppError } from "../errors.js";
 import { TtlCache } from "../cache.js";
-import { fetchJson, fetchText, safeFetch, readResponseBody } from "../http.js";
-import { USER_AGENT, expiresAtFromUrl, qualityListFromHls, requestTitles, selectHlsVariant, titleScore } from "./common.js";
+import { fetchText, safeFetch, readResponseBody } from "../http.js";
+import { USER_AGENT, requestTitles, titleScore } from "./common.js";
+import { finishStream } from "../media.js";
+import { attributes, trackItems } from "./support.js";
 
 const BASE = "https://anizone.to";
 const SITE_HOSTS = new Set(["anizone.to"]);
@@ -32,7 +34,11 @@ function jsonArgument(html, name) {
 
 function playerData(html) {
   const raw = String(html).match(/vidstackPlayer\s*\(\s*JSON\.parse\('((?:[^'\\]|\\.)*)'\)\s*\)/i)?.[1];
-  return decodeJsonArgument(raw);
+  const data = decodeJsonArgument(raw);
+  if (data?.src) return data;
+  const player = attributes(String(html).match(/<media-player\b[^>]*>/i)?.[0] || "");
+  const subtitles = [...String(html).matchAll(/<track\b[^>]*>/gi)].slice(0, 32).map(([tag]) => attributes(tag));
+  return { ...player, subtitles };
 }
 
 function audioKind(value) {
@@ -131,7 +137,7 @@ function cursor(html) {
   return String(html).match(/nextCursor\s*:\s*'([^']+)'/i)?.[1] || null;
 }
 
-export function createAniZoneAdapter({ fetchImpl = fetch } = {}) {
+export function createAniZoneAdapter({ fetchImpl = fetch, resolveDns = true } = {}) {
   const searchCache = new TtlCache(300);
   const seriesCache = new TtlCache(300);
   const episodeCache = new TtlCache(300);
@@ -155,7 +161,7 @@ export function createAniZoneAdapter({ fetchImpl = fetch } = {}) {
           "Accept-Language": "en-US,en;q=0.9",
           Referer: `${BASE}/`,
         },
-        resolveDns: true,
+        resolveDns,
       });
     },
     async search(query, signal) {
@@ -167,7 +173,7 @@ export function createAniZoneAdapter({ fetchImpl = fetch } = {}) {
       return searchCache.set(key, items, 5 * 60_000);
     },
     async resolveSeries(request, signal) {
-      const key = requestTitles(request).map((value) => value.toLowerCase()).sort().join("|");
+      const key = JSON.stringify(request.anime);
       const cached = seriesCache.get(key);
       if (cached) return cached;
       const queries = requestTitles(request).slice(0, 3);
@@ -209,7 +215,7 @@ export function createAniZoneAdapter({ fetchImpl = fetch } = {}) {
           signal,
           method: "POST",
           maxBody: 1_500_000,
-          resolveDns: true,
+          resolveDns,
           headers: {
             "User-Agent": USER_AGENT,
             Accept: "application/json, text/plain, */*",
@@ -248,7 +254,8 @@ export function createAniZoneAdapter({ fetchImpl = fetch } = {}) {
       if (!episodes.length) throw new AppError("EPISODE_NOT_FOUND", "The episode was not found", 404, false);
       return episodeCache.set(series.slug, episodes, 2 * 60_000);
     },
-    async resolve(input, { signal, mediaHosts, maxRedirects = 3, validateMediaUrl }) {
+    async resolve(input, context) {
+      const { signal } = context;
       if (input.audio !== "sub") throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
       const series = await provider.resolveSeries(input, signal);
       const episode = { sourceNumber: input.episode };
@@ -260,65 +267,9 @@ export function createAniZoneAdapter({ fetchImpl = fetch } = {}) {
       if (!player?.src) throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
       const playerAudio = audioKind(`${player.audio || ""} ${player.audioLanguage || ""} ${player.language || ""} ${player.server || ""}`);
       if (playerAudio === "dub") throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
-      const streamUrl = normalizeUrl(player.src);
-      const stream = await validateMediaUrl(streamUrl, mediaHosts, { maxRedirects, signal, fetchImpl });
-      const streamPath = stream.pathname.toLowerCase();
-      const kind = streamPath.endsWith(".m3u8") ? "hls" : /\.(?:mp4|m4v|webm)$/.test(streamPath) ? "progressive" : null;
-      if (!kind) throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
-      const subtitles = [];
-      for (const item of Array.isArray(player.subtitles) ? player.subtitles : []) {
-        if (!item?.file) continue;
-        try {
-          const subtitleUrl = await validateMediaUrl(normalizeUrl(item.file), mediaHosts, { maxRedirects, signal, fetchImpl });
-          subtitles.push({
-            url: subtitleUrl.toString(),
-            label: String(item.title || item.language || "").trim() || "Subtitle",
-            language: String(item.language || "").trim() || "und",
-            isDefault: Boolean(item.default),
-            format: String(item.format || "vtt").toLowerCase() === "ass" ? "ass" : "vtt",
-          });
-        } catch {
-          // A missing subtitle must not turn a playable stream into a failure.
-        }
-      }
-      let qualities = [];
-      if (kind === "hls") {
-        try {
-          const manifest = await fetchText(stream, {
-            allowedHosts: mediaHosts,
-            signal,
-            fetchImpl,
-            maxBody: 512 * 1024,
-            maxRedirects,
-            headers: { "User-Agent": USER_AGENT, Referer: `${BASE}/` },
-          });
-          qualities = qualityListFromHls(manifest.text);
-          const sourceAudio = hlsAudioKind(manifest.text);
-          if (sourceAudio && sourceAudio !== "sub") {
-            throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
-          }
-          const variant = selectHlsVariant(manifest.text, manifest.url, input.quality);
-          if (variant) {
-            const variantUrl = await validateMediaUrl(variant.url, mediaHosts, { maxRedirects, signal, fetchImpl });
-            stream.href = variantUrl.href;
-          }
-        } catch (error) {
-          if (error instanceof AppError && error.code === "NO_STREAM") throw error;
-          // Quality metadata is optional; do not fetch media segments.
-        }
-      }
-      return {
-        provider: { id: provider.id, name: provider.name },
-        stream: {
-          url: stream.toString(),
-          pageUrl: `${BASE}/anime/${series.slug}/${episode.sourceNumber}`,
-          kind,
-          audio: "sub",
-          qualities,
-          subtitles,
-          expiresAt: expiresAtFromUrl(stream),
-        },
-      };
+      const url = new URL(normalizeUrl(player.src), page.url).href;
+      const tracks = trackItems(player.subtitles, page.url);
+      return finishStream(provider, [{ url }], page.url.href, tracks, input, context, { fetchImpl, resolveDns });
     },
   };
   return provider;

@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { verifiedRegistry, writeRegistry } from "./provider-coverage.mjs";
 import { createProviders } from "../src/providers/index.js";
 import { loadConfig } from "../src/config.js";
 import { createResolver, validateResolveRequest } from "../src/resolver.js";
@@ -18,17 +18,22 @@ const cases = [
   },
   {
     label: "demon-slayer-1",
-    anime: { titles: ["Demon Slayer: Kimetsu no Yaiba", "Kimetsu no Yaiba"], anilistId: 38000, malId: 38000, year: 2019, format: "TV" },
+    anime: { titles: ["Demon Slayer: Kimetsu no Yaiba", "Kimetsu no Yaiba"], anilistId: 101922, malId: 38000, year: 2019, format: "TV" },
     episode: 1
+  },
+  {
+    label: "cowboy-bebop-2",
+    anime: { titles: ["Cowboy Bebop"], anilistId: 1, malId: 1, year: 1998, format: "TV" },
+    episode: 2
   }
 ];
-const status = Object.fromEntries(Object.entries(candidateAudio).map(([id, audio]) => [id, { audio }]));
-const providers = createProviders({ providerStatus: status });
 const config = loadConfig();
+if (Object.values(config.animeOnsen).every(Boolean)) candidateAudio.animeonsen = ["sub"];
+const status = Object.fromEntries(Object.entries(candidateAudio).map(([id, audio]) => [id, { audio }]));
+const providers = createProviders({ providerStatus: status, animeOnsen: config.animeOnsen });
 config.providerHosts = new Set([...providers.values()].flatMap((provider) => [...provider.siteHosts]));
 const resolver = createResolver({ config, providers });
-const result = { checkedAt: new Date().toISOString(), providers: {} };
-const verified = new Map(Object.keys(candidateAudio).map((id) => [id, new Set()]));
+const checks = [];
 
 for (const testCase of cases) {
   for (const [providerId, modes] of Object.entries(candidateAudio)) {
@@ -45,8 +50,7 @@ for (const testCase of cases) {
         const resolved = await resolver.resolve(input, "deployment-probe");
         const stream = await probeDirectMedia(resolved.stream.url, resolved.stream.pageUrl, input,
           { signal: AbortSignal.timeout(10_000), mediaHosts: config.mediaHosts, maxRedirects: config.maxRedirects });
-        if (stream.audio !== mode) throw new Error("audio mismatch");
-        verified.get(providerId).add(mode);
+        if (stream.audio !== mode || stream.kind !== resolved.stream.kind) throw new Error("stream mismatch");
         const check = {
           case: testCase.label,
           episode: testCase.episode,
@@ -56,7 +60,7 @@ for (const testCase of cases) {
           host: new URL(stream.url).hostname,
           subtitles: resolved.stream.subtitles.length
         };
-        (result.providers[providerId] ||= { audio: [], checks: [] }).checks.push(check);
+        checks.push({ providerId, ...check });
         console.log(JSON.stringify({ providerId, ...check, outcome: "OK" }));
       } catch (error) {
         console.log(JSON.stringify({
@@ -72,12 +76,5 @@ for (const testCase of cases) {
   }
 }
 
-for (const [providerId, modes] of verified) {
-  if (modes.size && result.providers[providerId]) {
-    result.providers[providerId].audio = [...modes];
-  } else {
-    delete result.providers[providerId];
-  }
-}
-if (Object.keys(result.providers).length < 2) throw new Error("At least two verified providers are required for deployment");
-if (process.argv.includes("--write")) await writeFile(new URL("../src/provider-status.json", import.meta.url), JSON.stringify(result, null, 2) + "\n");
+const registry = verifiedRegistry(checks, cases);
+if (process.argv.includes("--write")) await writeRegistry(new URL("../src/provider-status.json", import.meta.url), registry);

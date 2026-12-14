@@ -4,6 +4,14 @@ import { assertSafeUrl, providerPageUrl } from "./security.js";
 const AUDIO = new Set(["sub", "dub"]);
 const QUALITIES = new Set(["360p", "480p", "720p", "1080p", "1440p", "2160p", "default"]);
 
+function supports(provider, audio) {
+  if (!provider || provider.implemented === false || provider.enabled === false) return false;
+  const modes = provider.verifiedAudio ?? provider.audio;
+  return !modes || modes.includes(audio);
+}
+
+const unsupported = () => new AppError("UNSUPPORTED_PROVIDER", "The requested provider or audio is not supported", 404, false);
+
 function integer(value, minimum, maximum) {
   return Number.isInteger(value) && value >= minimum && value <= maximum;
 }
@@ -28,9 +36,7 @@ export function validateResolveRequest(body, providers) {
   if (body.quality !== undefined && body.quality !== null && (typeof body.quality !== "string" || !QUALITIES.has(body.quality))) {
     throw new AppError("INVALID_INPUT", "Invalid quality", 400, false);
   }
-  if (body.providerId !== undefined && body.providerId !== null && (typeof body.providerId !== "string" || !providers.has(body.providerId) || providers.get(body.providerId)?.implemented === false)) {
-    throw new AppError("UNSUPPORTED_PROVIDER", "The requested provider is not supported", 404, false);
-  }
+  if (body.providerId != null && !supports(providers.get(body.providerId), body.audio)) throw unsupported();
   if (body.excludeProviderIds !== undefined && (!Array.isArray(body.excludeProviderIds) || body.excludeProviderIds.length > 20 || body.excludeProviderIds.some((id) => typeof id !== "string"))) {
     throw new AppError("INVALID_INPUT", "Invalid provider exclusions", 400, false);
   }
@@ -78,7 +84,8 @@ function outcome(error) {
   return error instanceof AppError ? error.code : "PROVIDER_FAILURE";
 }
 
-export function createResolver({ config, providers, logger = () => {}, resolveDns = true } = {}) {
+export function createResolver({ config, providers, logger = () => {}, resolveDns = true, now = Date.now } = {}) {
+  const failures = new Map();
   const validateMediaUrl = async (value, hosts, options = {}) => {
     const url = await assertSafeUrl(value, hosts, { resolveDns });
     if (options.signal?.aborted) throw new AppError("TIMEOUT", "The provider deadline was exceeded", 502, true);
@@ -87,60 +94,78 @@ export function createResolver({ config, providers, logger = () => {}, resolveDn
 
   async function runProvider(provider, input, parentSignal, requestId) {
     const started = Date.now();
+    const key = `${provider.id}:${input.audio}`;
     try {
-      const result = await withDeadline((signal) => provider.resolve(input, {
-        signal,
-        mediaHosts: config.mediaHosts,
-        maxRedirects: config.maxRedirects,
-        validateMediaUrl,
-      }), config.providerDeadlineMs, parentSignal);
-      if (!result?.stream || !result.provider || result.stream.audio !== input.audio || !["hls", "progressive"].includes(result.stream.kind)) {
-        throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
-      }
-      const streamUrl = await validateMediaUrl(result.stream.url, config.mediaHosts);
-      await providerPageUrl(result.stream.pageUrl, config.providerHosts);
-      result.stream.url = streamUrl.toString();
+      const result = await withDeadline(async (signal) => {
+        const value = await provider.resolve(input, {
+          signal, mediaHosts: config.mediaHosts, maxRedirects: config.maxRedirects, validateMediaUrl,
+        });
+        const stream = value?.stream;
+        if (!stream || value.provider?.id !== provider.id || stream.audio !== input.audio || !["hls", "progressive"].includes(stream.kind)) {
+          throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
+        }
+        const url = await validateMediaUrl(stream.url, config.mediaHosts, { signal });
+        const page = await providerPageUrl(stream.pageUrl, provider.siteHosts);
+        const subtitles = [];
+        for (const track of (stream.subtitles ?? []).slice(0, 32)) {
+          const subtitle = await validateMediaUrl(track.url, config.mediaHosts, { signal });
+          const { label, language, isDefault, format } = track;
+          subtitles.push({ url: subtitle.href, label, language, isDefault, format });
+        }
+        return {
+          provider: { id: provider.id, name: provider.name },
+          stream: { url: url.href, pageUrl: page.href, kind: stream.kind, audio: stream.audio,
+            qualities: stream.qualities ?? [], subtitles, expiresAt: stream.expiresAt ?? null },
+        };
+      }, config.providerDeadlineMs, parentSignal);
+      failures.delete(key);
       logger({ providerId: provider.id, elapsedMs: Date.now() - started, outcome: "OK", requestId });
       return result;
     } catch (error) {
-      logger({ providerId: provider.id, elapsedMs: Date.now() - started, outcome: outcome(error), requestId });
+      if (!parentSignal.aborted && error?.code !== "EPISODE_NOT_FOUND") {
+        const previous = failures.get(key);
+        const count = previous?.until > now() ? previous.count + 1 : 1;
+        failures.set(key, { count, until: now() + 60_000 });
+      }
+      logger({ providerId: provider.id, elapsedMs: Date.now() - started, outcome: parentSignal.aborted ? "CANCELLED" : outcome(error), requestId });
       throw error;
     }
   }
 
   async function resolve(input, requestId = "-", parentSignal) {
+    const candidates = (input.providerId ? [providers.get(input.providerId)] : [...providers.values()])
+      .filter((p) => supports(p, input.audio) && !input.excludeProviderIds?.includes(p.id));
+    if (input.providerId && !candidates.length) throw unsupported();
+    const available = [];
+    const delayed = [];
+    for (const provider of candidates) {
+      const recent = failures.get(`${provider.id}:${input.audio}`);
+      if (!input.providerId && recent?.count >= 2 && recent.until > now()) delayed.push(provider);
+      else available.push(provider);
+    }
     const outer = new AbortController();
     const onAbort = () => outer.abort(parentSignal.reason);
     if (parentSignal?.aborted) onAbort();
     else parentSignal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => outer.abort(new Error("overall resolve deadline")), config.resolveDeadlineMs);
-    const candidates = input.providerId
-      ? [providers.get(input.providerId)]
-      : [...providers.values()].filter((provider) => provider.implemented !== false && provider.enabled !== false && (!provider.verifiedAudio || provider.verifiedAudio.includes(input.audio)) && !input.excludeProviderIds.includes(provider.id));
-    if (!candidates.length) {
-      clearTimeout(timer);
-      parentSignal?.removeEventListener("abort", onAbort);
-      throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
-    }
     let lastError;
+    let missing = 0;
     try {
-      // Launch no more than two provider requests at a time. A successful
-      // direct stream aborts all remaining requests immediately.
-      for (let offset = 0; offset < candidates.length; offset += 2) {
-        if (outer.signal.aborted) throw new AppError("TIMEOUT", "The resolve deadline was exceeded", 502, true);
-        const batch = candidates.slice(offset, offset + 2);
-        const pending = new Set(batch.map((provider) => ({ provider, promise: runProvider(provider, input, outer.signal, requestId) })));
-        while (pending.size) {
-          const raced = [...pending].map((item) => item.promise.then(
-            (value) => ({ item, value }),
-            (error) => ({ item, error }),
-          ));
-          const result = await Promise.race(raced);
-          pending.delete(result.item);
-          if (result.value) {
-            outer.abort(new Error("winner selected"));
-            return result.value;
+      for (const group of [available, delayed]) {
+        const pending = new Map();
+        let next = 0;
+        while (next < group.length || pending.size) {
+          if (outer.signal.aborted) throw new AppError("TIMEOUT", "The resolve deadline was exceeded", 502, true);
+          while (next < group.length && pending.size < 2) {
+            const provider = group[next++];
+            pending.set(provider, runProvider(provider, input, outer.signal, requestId).then(
+              (value) => ({ provider, value }), (error) => ({ provider, error }),
+            ));
           }
+          const result = await Promise.race(pending.values());
+          pending.delete(result.provider);
+          if (result.value) return result.value;
+          if (result.error?.code === "EPISODE_NOT_FOUND") missing++;
           lastError = result.error;
         }
       }
@@ -149,7 +174,8 @@ export function createResolver({ config, providers, logger = () => {}, resolveDn
       parentSignal?.removeEventListener("abort", onAbort);
       outer.abort(new Error("resolve complete"));
     }
-    if (lastError instanceof AppError && input.providerId) throw lastError;
+    if (missing && missing === candidates.length) throw new AppError("EPISODE_NOT_FOUND", "The requested episode was not found", 404, false);
+    if (lastError instanceof AppError && lastError.status === 502 && input.providerId) throw lastError;
     if (lastError instanceof AppError && lastError.code === "TIMEOUT") throw lastError;
     throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
   }

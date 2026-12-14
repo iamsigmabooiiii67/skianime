@@ -15,7 +15,7 @@ export const PROVIDERS = Object.freeze([
     siteHosts: ["anizone.to"],
     baseUrl: "https://anizone.to",
   },
-  { id: "anihq", name: "AniHQ", audio: ["sub", "dub"], languages: ["all"], implemented: true, siteHosts: ["anihq.cc"] },
+  { id: "animeonsen", name: "AnimeOnsen", audio: ["sub"], languages: ["all"], implemented: true, siteHosts: ["www.animeonsen.xyz"] },
   { id: "anilight", name: "AniLight", audio: ["sub", "dub"], languages: ["all"], implemented: true, siteHosts: ["anilight.live", "api.anilight.live"] },
   { id: "anikoto", name: "Anikoto", audio: ["sub", "dub"], languages: ["all"], implemented: true, siteHosts: ["anikoto.cz"] },
   { id: "anicrush", name: "AniCrush", audio: ["sub", "dub"], languages: ["all"], implemented: true, siteHosts: ["anicrush.su"] },
@@ -53,11 +53,11 @@ const defaultMediaHosts = [
 
 export function loadConfig(env = process.env) {
   const token = String(env.SOURCE_PROXY_TOKEN || "").trim();
-  const authMode = String(env.SOURCE_AUTH_MODE || "bearer").trim().toLowerCase();
-  if (authMode !== "bearer" && authMode !== "public") {
-    throw new AppError("CONFIGURATION_ERROR", "SOURCE_AUTH_MODE must be bearer or public", 500, false);
-  }
-  const authRequired = authMode === "bearer";
+  const animeOnsen = {
+    clientId: env.ANIMEONSEN_CLIENT_ID?.trim(),
+    clientSecret: env.ANIMEONSEN_CLIENT_SECRET?.trim(),
+    searchToken: env.ANIMEONSEN_SEARCH_TOKEN?.trim(),
+  };
   const port = Number(env.PORT) || 4124;
   const publicBaseUrl = String(env.PUBLIC_BASE_URL || "").trim().replace(/\/$/, "");
   const mediaHosts = [...new Set([
@@ -79,8 +79,8 @@ export function loadConfig(env = process.env) {
 
   return {
     token,
-    authRequired,
-    configured: authRequired ? Boolean(token) : true,
+    configured: Boolean(token),
+    animeOnsen,
     requiredUserAgent: String(env.REQUIRED_USER_AGENT || "ski-animeapp/1.1").trim(),
     trustProxy: String(env.TRUST_PROXY || "").toLowerCase() === "true",
     host: env.HOST || "127.0.0.1",
