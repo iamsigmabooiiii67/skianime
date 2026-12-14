@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, createHash, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes } from "node:crypto";
 
-const base = process.env.PAIRING_CHECK_BASE || "https://api.banime.top";
+import { apiRequest } from "./verification-api.mjs";
 const receiver = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const sender = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const encodeKey = (key) => key.export({ type: "spki", format: "der" }).toString("base64");
 const receiverKey = encodeKey(receiver.publicKey);
 const senderKey = encodeKey(sender.publicKey);
 async function request(action, body, secret = "", expected = 200) {
-  const response = await fetch(`${base}/api/v1/pair/${action}`, { method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
-    headers: { "Content-Type": "application/json", "User-Agent": "ski-animeapp/1.1", ...(secret ? { Authorization: `Bearer ${secret}` } : {}) },
+  const response = await apiRequest(`/api/v1/pair/${action}`, { method: "POST", signal: AbortSignal.timeout(10_000),
+    headers: { "Content-Type": "application/json", ...(secret ? { "X-Pairing-Secret": secret } : {}) },
     body: JSON.stringify(body) });
   assert.equal(response.status, expected, `${action} returned an unexpected status`);
   return response.json();
