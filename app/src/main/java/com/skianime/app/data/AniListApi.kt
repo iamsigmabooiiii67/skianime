@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -15,13 +16,15 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 import java.util.Calendar
 
 class AniListApi(
     private val client: OkHttpClient,
     private val settings: SettingsStore,
-    private val endpoint: String = "https://graphql.anilist.co"
+    private val endpoint: String = "https://graphql.anilist.co",
+    private val detailCache: File? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -81,21 +84,17 @@ class AniListApi(
 
     suspend fun schedule(start: Long, end: Long): List<AiringEntry> =
         withContext(Dispatchers.IO) {
-            val body = buildJsonObject {
-                put("query", SCHEDULE_QUERY)
-                put("variables", buildJsonObject {
-                    put("start", start)
-                    put("end", end)
-                })
-            }
-            post(body).data?.page?.airingSchedules.orEmpty().mapNotNull { entry ->
+            pages(SCHEDULE_QUERY, buildJsonObject {
+                put("start", start)
+                put("end", end)
+            }).flatMap { it.airingSchedules }.mapNotNull { entry ->
                 val media = entry.media ?: return@mapNotNull null
                 AiringEntry(
                     airingAt = entry.airingAt,
                     episode = entry.episode,
                     anime = media.toAnime()
                 )
-            }
+            }.distinctBy { it.anime.id to it.episode }
         }
 
     suspend fun media(id: Int): Anime = withContext(Dispatchers.IO) {
@@ -103,8 +102,34 @@ class AniListApi(
             put("query", MEDIA_QUERY)
             put("variables", buildJsonObject { put("id", id) })
         }
-        val media = post(body).data?.media ?: throw IOException("Anime not found")
+        val file = detailCache?.resolve("$id.json")
+        val media = try {
+            post(body).data?.media?.takeIf { it.id == id } ?: throw IOException("Anime not found")
+        } catch (failure: IOException) {
+            val cached = file?.takeIf { it.length() in 1..262_144L }?.let {
+                runCatching { json.decodeFromString<AniListMedia>(it.readText()) }.getOrNull()
+            }
+            if (cached == null || cached.id != id) throw failure
+            return@withContext cached.toAnime()
+        }
+        if (file != null) cacheDetails(file, media)
         media.toAnime()
+    }
+
+    private fun cacheDetails(file: File, media: AniListMedia) {
+        val directory = file.parentFile ?: return
+        val bytes = json.encodeToString(media).toByteArray()
+        if (bytes.size > 262_144) return
+        val pending = directory.resolve("${file.name}.tmp")
+        try {
+            directory.mkdirs()
+            pending.writeBytes(bytes)
+            if (!pending.renameTo(file)) pending.delete()
+            directory.listFiles { item -> item.extension == "json" }
+                ?.sortedByDescending { it.lastModified() }?.drop(128)?.forEach { it.delete() }
+        } catch (_: IOException) {
+            pending.delete()
+        }
     }
 
     suspend fun saveEntry(mediaId: Int, status: TrackStatus, progress: Int? = null) =
@@ -161,15 +186,16 @@ class AniListApi(
     }
 
     suspend fun trackedAiring(): List<TrackedAnime> = withContext(Dispatchers.IO) {
+        val token = requireToken()
         val userId = viewerId()
-        val body = buildJsonObject {
-            put("query", TRACKED_QUERY)
-            put("variables", buildJsonObject { put("userId", userId) })
-        }
-        post(body, requireToken()).data?.page?.mediaList.orEmpty().mapNotNull { entry ->
+        val entries = pages(TRACKED_QUERY, buildJsonObject { put("userId", userId) }, token)
+        if (requireToken() != token) throw IOException("Account changed.")
+        entries.flatMap { it.mediaList }.mapNotNull { entry ->
             val media = entry.media ?: return@mapNotNull null
             TrackedAnime(
                 mediaId = media.id,
+                idMal = media.idMal,
+                cover = media.coverImage?.large,
                 title = media.title.english?.takeIf { it.isNotBlank() }
                     ?: media.title.romaji.orEmpty(),
                 progress = entry.progress,
@@ -178,7 +204,25 @@ class AniListApi(
                 nextEpisode = media.nextAiringEpisode?.episode,
                 nextAiringAt = media.nextAiringEpisode?.airingAt
             )
+        }.distinctBy { it.mediaId }
+    }
+
+    private suspend fun pages(query: String, variables: JsonObject, token: String = ""): List<AniListPage> {
+        val result = mutableListOf<AniListPage>()
+        for (number in 1..100) {
+            val body = buildJsonObject {
+                put("query", query)
+                put("variables", buildJsonObject {
+                    variables.forEach { (key, value) -> put(key, value) }
+                    put("page", number)
+                })
+            }
+            val page = post(body, token).data?.page ?: throw IOException("AniList did not return page $number.")
+            if (page.pageInfo?.currentPage?.let { it != number } == true) throw IOException("AniList returned the wrong page.")
+            result.add(page)
+            if (page.pageInfo?.hasNextPage != true) return result
         }
+        throw IOException("AniList returned too many pages.")
     }
 
     private suspend fun requestPage(query: String, variables: JsonObject): List<Anime> {
@@ -243,13 +287,17 @@ class AniListApi(
             title { romaji english native }
             coverImage { large extraLarge }
             bannerImage
-            description(asHtml: false)
             episodes
             averageScore
             genres
             seasonYear
             format
             status
+        """
+
+        const val DETAIL_FIELDS = """
+            $MEDIA_FIELDS
+            description(asHtml: false)
             relations {
               edges {
                 relationType
@@ -330,6 +378,7 @@ class AniListApi(
         const val SCHEDULE_QUERY = """
             query (${'$'}page: Int, ${'$'}start: Int, ${'$'}end: Int) {
               Page(page: ${'$'}page, perPage: 50) {
+                pageInfo { currentPage hasNextPage }
                 airingSchedules(
                   airingAt_greater: ${'$'}start,
                   airingAt_lesser: ${'$'}end,
@@ -348,7 +397,7 @@ class AniListApi(
         const val MEDIA_QUERY = """
             query (${'$'}id: Int) {
               Media(id: ${'$'}id, type: ANIME) {
-                $MEDIA_FIELDS
+                $DETAIL_FIELDS
               }
             }
         """
@@ -364,10 +413,13 @@ class AniListApi(
         const val TRACKED_QUERY = """
             query (${'$'}userId: Int, ${'$'}page: Int) {
               Page(page: ${'$'}page, perPage: 50) {
+                pageInfo { currentPage hasNextPage }
                 mediaList(userId: ${'$'}userId, type: ANIME, status_in: [CURRENT, REPEATING]) {
                   progress
                   media {
                     id
+                    idMal
+                    coverImage { large }
                     title { romaji english }
                     episodes
                     status
@@ -430,7 +482,11 @@ private data class AniListData(
 private data class AniListViewer(val id: Int? = null, val name: String? = null)
 
 @Serializable
+private data class PageInfo(val currentPage: Int? = null, val hasNextPage: Boolean = false)
+
+@Serializable
 private data class AniListPage(
+    val pageInfo: PageInfo? = null,
     val media: List<AniListMedia> = emptyList(),
     val mediaList: List<AniListMediaList> = emptyList(),
     val airingSchedules: List<AniListAiringSchedule> = emptyList()

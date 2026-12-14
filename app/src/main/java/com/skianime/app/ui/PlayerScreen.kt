@@ -93,6 +93,7 @@ import com.skianime.app.MainActivity
 import com.skianime.app.R
 import com.skianime.app.data.Anime
 import com.skianime.app.data.AudioPreference
+import com.skianime.app.data.playableDownload
 import com.skianime.app.data.EpisodeSources
 import com.skianime.app.data.PlaybackKind
 import com.skianime.app.data.ProbeState
@@ -118,8 +119,9 @@ private const val WATCH_SYNC_COMPLETION_FRACTION = 0.9
 
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(
+internal fun PlayerScreen(
     container: AppContainer,
+    sleepTimer: PlaybackSleepTimer,
     animeId: Int,
     episode: Int,
     onBack: () -> Unit,
@@ -145,7 +147,6 @@ fun PlayerScreen(
     var speedIndex by remember(animeId, episode) {
         mutableIntStateOf(nearestSpeedIndex(container.settings.playbackSpeed.value))
     }
-    var sleepTimerMinutes by remember(animeId, episode) { mutableIntStateOf(0) }
     var screenLocked by remember(animeId, episode) { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showControlsMenu by remember { mutableStateOf(false) }
@@ -343,7 +344,7 @@ fun PlayerScreen(
                         onPlaybackSubtitles = { showSubtitleSheet = true },
                         controlsLocked = showControlsMenu || showSourceSheet || showSubtitleSheet ||
                             showQualitySheet || showSpeedSheet,
-                        sleepTimerMinutes = sleepTimerMinutes,
+                        sleepTimer = sleepTimer,
                         touchLocked = screenLocked,
                         onSubtitleTracksChanged = { available, known ->
                             subtitles = available
@@ -432,7 +433,7 @@ fun PlayerScreen(
         if (ended) {
             EpisodeEndOverlay(
                 nextEpisode = nextEpisodeNumber(),
-                autoplay = autoplayNextEpisode,
+                autoplay = autoplayNextEpisode && !sleepTimer.expired,
                 onReplay = {
                     ended = false
                     restartToken++
@@ -572,8 +573,8 @@ fun PlayerScreen(
                 )
                 PlayerPanelRow(
                     label = "Sleep timer",
-                    detail = sleepTimerLabel(sleepTimerMinutes),
-                    onClick = { sleepTimerMinutes = nextSleepTimer(sleepTimerMinutes) }
+                    detail = sleepTimer.label,
+                    onClick = sleepTimer::cycle
                 )
             }
             PlayerPanelRow(
@@ -666,8 +667,9 @@ fun PlayerScreen(
 
 @OptIn(UnstableApi::class)
 @Composable
-fun OfflinePlayerScreen(
+internal fun OfflinePlayerScreen(
     container: AppContainer,
+    sleepTimer: PlaybackSleepTimer,
     downloadId: String,
     onBack: () -> Unit,
     onPlayDownload: (String) -> Unit = {}
@@ -707,12 +709,8 @@ fun OfflinePlayerScreen(
             var speed by remember(source) { mutableStateOf(container.settings.playbackSpeed.value) }
             var ended by remember(source) { mutableStateOf(false) }
             var restartToken by remember(source) { mutableIntStateOf(0) }
-            var sleepTimerMinutes by remember(source) { mutableIntStateOf(0) }
             var screenLocked by remember(source) { mutableStateOf(false) }
-            val nextDownload = downloads.firstOrNull {
-                it.anime.id == entry.anime.id && it.episode == entry.episode + 1 &&
-                    it.state == com.skianime.app.data.DownloadState.COMPLETE
-            }
+            val nextDownload = downloads.playableDownload(entry.anime.id, entry.episode + 1, entry.audio, entry.quality)
             val nextEpisode = entry.anime.episodes?.takeIf { entry.episode < it }?.let { entry.episode + 1 }
             VideoPlayer(
                 sources = source,
@@ -731,7 +729,7 @@ fun OfflinePlayerScreen(
                 onPlaybackOptions = { showOptions = true },
                 onPlaybackSubtitles = { showSubtitles = true },
                 controlsLocked = showOptions || showSubtitles || showSpeed,
-                sleepTimerMinutes = sleepTimerMinutes,
+                sleepTimer = sleepTimer,
                 touchLocked = screenLocked,
                 onSubtitleTracksChanged = { available, known ->
                     subtitles = available
@@ -764,9 +762,7 @@ fun OfflinePlayerScreen(
                         showOptions = false
                         showSpeed = true
                     })
-                    PlayerPanelRow("Sleep timer", sleepTimerLabel(sleepTimerMinutes), onClick = {
-                        sleepTimerMinutes = nextSleepTimer(sleepTimerMinutes)
-                    })
+                    PlayerPanelRow("Sleep timer", sleepTimer.label, onClick = sleepTimer::cycle)
                     PlayerPanelRow("Screen lock", if (screenLocked) "On" else "Off", onClick = {
                         screenLocked = !screenLocked
                         showOptions = false
@@ -790,7 +786,7 @@ fun OfflinePlayerScreen(
             if (ended) {
                 EpisodeEndOverlay(
                     nextEpisode = nextDownload?.episode,
-                    autoplay = autoplayNextEpisode,
+                    autoplay = autoplayNextEpisode && !sleepTimer.expired,
                     onReplay = {
                         ended = false
                         restartToken++
@@ -983,7 +979,7 @@ private fun VideoPlayer(
     onPlaybackSubtitles: (() -> Unit)? = null,
     onReduceQuality: () -> Unit = {},
     controlsLocked: Boolean = false,
-    sleepTimerMinutes: Int = 0,
+    sleepTimer: PlaybackSleepTimer,
     touchLocked: Boolean = false,
     onSubtitleTracksChanged: (List<Subtitle>, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
@@ -1071,6 +1067,10 @@ private fun VideoPlayer(
                 currentOnStarted()
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && sleepTimer.expired) sleepTimer.clear()
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 if (failureReported) return
                 failureReported = true
@@ -1107,9 +1107,12 @@ private fun VideoPlayer(
         )
     }
 
-    LaunchedEffect(sleepTimerMinutes) {
-        if (sleepTimerMinutes > 0) {
-            delay(sleepTimerMinutes * 60_000L)
+    LaunchedEffect(sleepTimer.deadline, exoPlayer) {
+        val deadline = sleepTimer.deadline
+        if (deadline > 0) {
+            delay((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            if (sleepTimer.deadline != deadline) return@LaunchedEffect
+            sleepTimer.expire()
             exoPlayer.pause()
         }
     }
@@ -1198,7 +1201,7 @@ private fun VideoPlayer(
 
         exoPlayer.setMediaSource(mediaSource, startPosition)
         exoPlayer.prepare()
-        exoPlayer.playWhenReady = play
+        exoPlayer.playWhenReady = play && !sleepTimer.expired
     }
 
     LaunchedEffect(sources, relayUrl, relayToken, restartToken) {
@@ -1728,13 +1731,6 @@ private fun EmbedPlayer(
     }
 
     AndroidView(factory = { webView }, modifier = modifier)
-}
-
-private fun sleepTimerLabel(minutes: Int): String = if (minutes == 0) "Off" else "$minutes min"
-
-private fun nextSleepTimer(current: Int): Int {
-    val options = listOf(0, 15, 30, 60)
-    return options[(options.indexOf(current).coerceAtLeast(0) + 1) % options.size]
 }
 
 private fun nearestSpeedIndex(speed: Float): Int =

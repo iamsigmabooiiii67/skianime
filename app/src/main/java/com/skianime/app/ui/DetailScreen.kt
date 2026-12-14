@@ -154,11 +154,18 @@ fun DetailScreen(
         loading = true
         error = null
         runCatching { container.repo.anime(animeId) }
+            .recoverCatching { failure ->
+                if (failure is CancellationException) throw failure
+                container.library.entry(animeId)?.anime
+                    ?: container.downloads.entries.value.firstOrNull { it.anime.id == animeId }?.anime
+                    ?: throw failure
+            }
             .onSuccess {
                 anime = it
                 loading = false
             }
             .onFailure {
+                if (it is CancellationException) throw it
                 error = it.message ?: "Could not load anime"
                 loading = false
             }
@@ -174,6 +181,7 @@ fun DetailScreen(
                 epLoading = false
             }
             .onFailure {
+                if (it is CancellationException) throw it
                 epError = it.message ?: "No episodes found"
                 epLoading = false
             }
@@ -266,6 +274,7 @@ fun DetailScreen(
                             ).show()
                         }
                         .onFailure {
+                            if (it is CancellationException) throw it
                             Toast.makeText(
                                 context,
                                 it.message ?: "Could not save",

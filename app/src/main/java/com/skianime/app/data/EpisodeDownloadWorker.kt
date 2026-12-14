@@ -123,12 +123,13 @@ object EpisodeDownloads {
         runCatching { UUID.fromString(entry.workId) }.getOrNull()?.let { WorkManager.getInstance(context).cancelWorkById(it) }
     }
 
-    suspend fun remove(context: Context, id: String) = withContext(Dispatchers.IO) {
+    suspend fun remove(context: Context, id: String, expected: EpisodeDownload? = null) = withContext(Dispatchers.IO) {
         val store = (context.applicationContext as SkianimeApp).container.downloads
         val entry = store.get(id) ?: return@withContext
+        if (expected != null && entry != expected) return@withContext
         if (entry.state == DownloadState.RUNNING || entry.state == DownloadState.QUEUED) return@withContext
         DownloadSlots.awaitIdle(id)
-        if (store.get(id)?.state in setOf(DownloadState.RUNNING, DownloadState.QUEUED)) return@withContext
+        if (store.get(id) != entry) return@withContext
         entry.directoryUri?.let {
             val directory = downloadDirectory(context, it)
             if (directory != null && directory.exists() && !directory.delete()) {

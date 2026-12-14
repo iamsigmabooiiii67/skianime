@@ -76,6 +76,25 @@ class SourceProxyApiTest {
     }
 
     @Test
+    fun managedApiUsesOneServerLookupAndHeadersForBothEndpoints() = runBlocking {
+        val managed = SourceProxyApi(OkHttpClient(), server.url("/").toString(), apiToken = "fixture-token")
+        server.enqueue(MockResponse().setBody("""{"providers":[]}"""))
+        server.enqueue(MockResponse().setBody(streamResponse()))
+        managed.providers()
+        val result = managed.sources(anime, 2, AudioPreference.SUB)
+        assertEquals("proxy:anizone", result.provider)
+        val catalog = server.takeRequest()
+        val resolve = server.takeRequest()
+        assertEquals("/api/v1/providers", catalog.path)
+        assertEquals("/api/v1/resolve", resolve.path)
+        assertEquals("Bearer fixture-token", catalog.getHeader("Authorization"))
+        assertEquals("Bearer fixture-token", resolve.getHeader("Authorization"))
+        val body = resolve.body.readUtf8()
+        assertFalse(body.contains("fixture-token"))
+        assertEquals(JsonNull, Json.parseToJsonElement(body).jsonObject["providerId"])
+    }
+
+    @Test
     fun sendsResolveContractAndMapsDirectMedia() = runBlocking {
         server.enqueue(MockResponse().setBody(streamResponse()))
 

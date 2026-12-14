@@ -88,7 +88,9 @@ data class TrackedAnime(
     val episodes: Int?,
     val status: String?,
     val nextEpisode: Int?,
-    val nextAiringAt: Long?
+    val nextAiringAt: Long?,
+    val idMal: Int? = null,
+    val cover: String? = null
 )
 
 data class AiringEntry(

@@ -56,6 +56,67 @@ class AccountApiTest {
     }
 
     @Test
+    fun cachedDetailIsReadableOfflineAcrossApiInstances() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val cache = context.cacheDir.resolve("test-details")
+        val endpoint = server.url("/graphql").toString()
+        fun api() = AniListApi(OkHttpClient(), SettingsStore(context, accounts), endpoint, cache)
+        server.enqueue(MockResponse().setBody("""{"data":{"Media":{"id":42,"idMal":13,"title":{"english":"Example"}}}}"""))
+        assertEquals("Example", api().media(42).displayTitle)
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertEquals(13, api().media(42).idMal)
+    }
+
+    @Test
+    fun calendarReadsBeyondFiftyWithoutLoadingDetailFields() = runBlocking {
+        for (page in 1..2) {
+            val entries = (if (page == 1) 1..50 else 50..51).joinToString(",") {
+                """{"episode":$it,"airingAt":123,"media":{"id":42}}"""
+            }
+            server.enqueue(MockResponse().setBody("""{"data":{"Page":{
+                "pageInfo":{"currentPage":$page,"hasNextPage":${page == 1}},"airingSchedules":[$entries]}}}"""))
+        }
+        assertEquals((1..51).toList(), anilist.schedule(100, 200).map { it.episode })
+        for (page in 1..2) {
+            val body = JSONObject(server.takeRequest().body.readUtf8())
+            val query = body.getString("query")
+            assertFalse(query.contains("recommendations"))
+            assertFalse(query.contains("relations"))
+            assertTrue(query.contains("hasNextPage"))
+            val variables = body.getJSONObject("variables")
+            assertEquals(page, variables.getInt("page"))
+            assertEquals(100, variables.getInt("start"))
+            assertEquals(200, variables.getInt("end"))
+        }
+    }
+
+    @Test
+    fun trackedPagesKeepMalIdsAndOnlyNotifyPreviouslyScheduledFinales() = runBlocking {
+        accounts.save(TrackService.ANILIST, AccountSession("fixture", "", 0, "Viewer"))
+        server.enqueue(MockResponse().setBody("""{"data":{"Viewer":{"id":7}}}"""))
+        for (page in 1..2) {
+            server.enqueue(MockResponse().setBody("""{"data":{"Page":{
+                "pageInfo":{"currentPage":$page,"hasNextPage":${page == 1}},
+                "mediaList":[{"progress":11,"media":{"id":$page,"idMal":${page + 10},"episodes":12,"status":"FINISHED"}}]}}}"""))
+        }
+        val entries = anilist.trackedAiring()
+        assertEquals(listOf(11, 12), entries.map { it.idMal })
+        server.takeRequest()
+        for (page in 1..2) {
+            val request = server.takeRequest()
+            assertEquals("Bearer fixture", request.getHeader("Authorization"))
+            val body = JSONObject(request.body.readUtf8())
+            assertTrue(body.getString("query").contains("idMal"))
+            assertEquals(page, body.getJSONObject("variables").getInt("page"))
+        }
+        val last = entries.last()
+        assertNull(last.latestAired(0, 0, 1000))
+        assertNull(last.latestAired(12, 2000, 1000))
+        assertNull(last.latestAired(11, 900, 1000))
+        assertEquals(12, last.latestAired(12, 900, 1000))
+    }
+
+    @Test
     fun refreshesExpiredMalTokenAndPersistsRotatedTokens() = runBlocking {
         accounts.save(TrackService.MAL, AccountSession("old", "refresh", now - 1, "Bob"))
         server.enqueue(MockResponse().setBody(tokenResponse))

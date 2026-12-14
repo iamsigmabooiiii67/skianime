@@ -37,7 +37,8 @@ data class ProxyProvider(
 class SourceProxyApi(
     private val client: OkHttpClient,
     baseUrl: String = SOURCE_PROXY_URL,
-    private val health: ProviderHealth? = null
+    private val health: ProviderHealth? = null,
+    private val apiToken: String = ""
 ) {
     private val base = baseUrl.toHttpUrl()
     private val json = Json {
@@ -66,7 +67,7 @@ class SourceProxyApi(
             withSourceRequests {
                 val response = decode<ProviderResponse>(request("api/v1/providers"))
                 catalog = response.providers.filter {
-                    it.implemented && it.id.isNotBlank() && it.name.isNotBlank()
+                    it.implemented && it.id.isNotBlank() && it.name.isNotBlank() && !it.id.equals("anihq", true)
                 }.distinctBy { it.id }
                 catalog.forEach { names[it.key] = it.name }
                 catalogUpdatedAt = System.nanoTime()
@@ -84,7 +85,8 @@ class SourceProxyApi(
         excludeProviderIds: Set<String> = emptySet(),
         concurrency: Int = 2
     ): EpisodeSources = withContext(Dispatchers.IO) {
-        if (providerId == null) {
+        if (providerId.equals("anihq", true)) throw IOException("Unsupported source")
+        if (providerId == null && apiToken.isBlank()) {
             val available = providers().filter { it.supports(audio) && it.id !in excludeProviderIds }
             val ordered = health?.order(available.map { it.key }, audio) ?: available.map { it.key }
             return@withContext firstSource(
@@ -129,7 +131,7 @@ class SourceProxyApi(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            health?.failed("$PROXY_PROVIDER_PREFIX$providerId", audio)
+            if (providerId != null) health?.failed("$PROXY_PROVIDER_PREFIX$providerId", audio)
             throw failure
         }
     }
@@ -143,7 +145,7 @@ class SourceProxyApi(
         excluded: Set<String>
     ): EpisodeSources {
         val provider = response.provider
-        if (provider.id.isBlank() || provider.id in excluded) {
+        if (provider.id.isBlank() || provider.id in excluded || provider.id.equals("anihq", true)) {
             throw IOException("Source server returned the wrong provider")
         }
         if (providerId != null && provider.id != providerId) {
@@ -189,6 +191,7 @@ class SourceProxyApi(
         .url(base.newBuilder().addPathSegments(path).build())
         .header("Accept", "application/json")
         .header("User-Agent", SOURCE_PROXY_USER_AGENT)
+        .apply { if (apiToken.isNotBlank()) header("Authorization", "Bearer $apiToken") }
 
     private inline fun <reified T> decode(request: Request.Builder): T {
         val text = client.newCall(request.build()).executeSource().use { response ->

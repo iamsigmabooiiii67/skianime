@@ -29,6 +29,21 @@ data class EpisodeDownload(
     val displayLabel: String get() = "${anime.displayTitle} · $episodeLabel"
 }
 
+internal fun List<EpisodeDownload>.playableDownload(
+    animeId: Int,
+    episode: Int,
+    audio: AudioPreference,
+    quality: String? = null
+): EpisodeDownload? = asSequence().filter {
+    it.state == DownloadState.COMPLETE && it.anime.id == animeId && it.episode == episode &&
+        it.audio == audio && it.source != null && (it.source.audio == null || it.source.audio == audio)
+}.maxByOrNull { if (it.quality == quality) 1 else 0 }
+
+internal fun List<EpisodeDownload>.bulkRemoval(completedOnly: Boolean): List<EpisodeDownload> = filter {
+    if (completedOnly) it.state == DownloadState.COMPLETE
+    else it.state == DownloadState.FAILED || it.state == DownloadState.CANCELLED
+}
+
 class DownloadStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("skianime_downloads", Context.MODE_PRIVATE)

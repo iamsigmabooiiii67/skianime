@@ -46,7 +46,7 @@ class AnimeRepositoryTest {
         val client = OkHttpClient.Builder().callTimeout(3, TimeUnit.SECONDS).build()
         repo = AnimeRepository(
             AniListApi(client, settings), MalApi(client, settings), AniZoneProvider(client),
-            AniHqProvider(client), AniLightProvider(client), AnikotoProvider(client),
+            AniLightProvider(client), AnikotoProvider(client),
             AniCrushProvider(client), KickAssAnimeProvider(client), AnvProvider(client),
             OneTwoThreeAnimeProvider(client, server.url("/").toString().removeSuffix("/")),
             settings, SourceProxyApi(client, server.url("/").toString())
@@ -63,11 +63,12 @@ class AnimeRepositoryTest {
         val sub = repo.refreshSourceOptions(AudioPreference.SUB)
         val dub = repo.sourceOptions(AudioPreference.DUB)
 
-        assertEquals(9, sub.size)
+        assertEquals(8, sub.size)
+        assertTrue((sub + dub).none { it.id == "AniHQ" })
         assertEquals(sub.size, sub.map { it.id }.distinct().size)
         assertEquals("Server · SUB", sub.single { it.id == "proxy:anizone" }.note)
         assertTrue(sub.single { it.id == "AniZone" }.note.startsWith("On device · "))
-        assertEquals(8, dub.size)
+        assertEquals(7, dub.size)
         assertTrue(dub.none { it.id.startsWith(PROXY_PROVIDER_PREFIX) })
     }
 

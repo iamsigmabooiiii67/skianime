@@ -28,12 +28,14 @@ class EpisodeNotifier(
         val tracked = anilist.trackedAiring()
         var sent = 0
         for (item in tracked) {
-            if (item.status != "RELEASING") continue
-            val aired = item.nextEpisode?.minus(1) ?: continue
-            if (aired < 1) continue
-
             val key = "aired_${item.mediaId}"
             val seen = prefs.getInt(key, 0)
+            val pendingKey = "pending_${item.mediaId}"
+            val pending = prefs.getInt(pendingKey, 0)
+            if (item.status == "RELEASING" && item.nextEpisode != null && item.nextAiringAt != null) {
+                prefs.edit().putInt(pendingKey, item.nextEpisode).putLong("${pendingKey}_at", item.nextAiringAt).apply()
+            }
+            val aired = item.latestAired(pending, prefs.getLong("${pendingKey}_at", 0), System.currentTimeMillis() / 1000) ?: continue
             if (aired <= seen) continue
 
             if (item.progress >= aired) {
@@ -46,7 +48,8 @@ class EpisodeNotifier(
                 if (settings.autoDownloadNextEpisode.value) {
                     val folder = settings.downloadFolderUri.value
                     if (folder.isNotBlank()) {
-                        val anime = Anime(id = item.mediaId, titleRomaji = item.title, episodes = item.episodes)
+                        val anime = Anime(id = item.mediaId, idMal = item.idMal, titleRomaji = item.title,
+                            episodes = item.episodes, cover = item.cover)
                         EpisodeDownloads.enqueueBatch(
                             context,
                             anime,
@@ -102,4 +105,11 @@ class EpisodeNotifier(
     companion object {
         const val CHANNEL_ID = "new_episodes"
     }
+}
+
+internal fun TrackedAnime.latestAired(pending: Int, scheduledAt: Long, now: Long): Int? {
+    if (status == "RELEASING" && nextEpisode != null) return (nextEpisode - 1).takeIf { it > 0 }
+    // Only notify about a finale previously observed on the schedule, never an old completed series.
+    if (status !in setOf("RELEASING", "FINISHED") || scheduledAt !in 1..now) return null
+    return pending.takeIf { it > 0 && (episodes == it || episodes == null && status == "FINISHED") }
 }

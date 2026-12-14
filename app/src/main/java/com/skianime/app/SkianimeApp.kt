@@ -11,8 +11,10 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
 import com.skianime.app.data.AniCrushProvider
-import com.skianime.app.data.AniHqProvider
 import com.skianime.app.data.AnvProvider
 import com.skianime.app.data.KickAssAnimeProvider
 import com.skianime.app.data.AniLightProvider
@@ -41,10 +43,15 @@ import okhttp3.Call
 import okhttp3.EventListener
 import java.util.concurrent.TimeUnit
 
-class SkianimeApp : Application() {
+class SkianimeApp : Application(), ImageLoaderFactory {
     val diagnostics by lazy { AppDiagnostics(this) }
     lateinit var container: AppContainer
         private set
+
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .diskCache {
+            DiskCache.Builder().directory(cacheDir.resolve("artwork")).maxSizeBytes(48L * 1024 * 1024).build()
+        }.build()
 
     override fun onCreate() {
         super.onCreate()
@@ -110,14 +117,13 @@ class AppContainer(private val context: Context) {
 
     val mediaRoutes = MediaRoutes(sourceClient)
 
-    private val anilist = AniListApi(client, settings)
+    private val anilist = AniListApi(client, settings, detailCache = context.cacheDir.resolve("anime-details"))
     private val malTokens = MalTokenClient(client)
     private val mal = MalApi(client, settings, malTokens)
     val watchSync = WatchSync(context, settings, anilist, mal)
     val accounts = AccountOAuth(settings.accounts, anilist, mal, malTokens)
-    internal val pairing = PairingApi(client)
+    internal val pairing = PairingApi(client, apiToken = settings.sourceApiToken)
     private val anizone = AniZoneProvider(sourceClient)
-    private val anihq = AniHqProvider(sourceClient)
     private val anilight = AniLightProvider(sourceClient)
     private val anikoto = AnikotoProvider(sourceClient)
     private val anicrush = AniCrushProvider(sourceClient)
@@ -138,7 +144,6 @@ class AppContainer(private val context: Context) {
         anilist = anilist,
         mal = mal,
         anizone = anizone,
-        anihq = anihq,
         anilight = anilight,
         anikoto = anikoto,
         anicrush = anicrush,
@@ -146,7 +151,7 @@ class AppContainer(private val context: Context) {
         anvProvider = anv,
         oneTwoThree = oneTwoThree,
         settings = settings,
-        sourceProxy = SourceProxyApi(sourceClient, health = settings.providerHealth)
+        sourceProxy = SourceProxyApi(sourceClient, health = settings.providerHealth, apiToken = settings.sourceApiToken)
     )
 
     fun checkNewEpisodesNow() {

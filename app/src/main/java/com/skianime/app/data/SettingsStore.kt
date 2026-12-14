@@ -1,6 +1,7 @@
 package com.skianime.app.data
 
 import android.content.Context
+import android.content.RestrictionsManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +25,9 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     private val retiredRelay = savedRelayUrl.trimEnd('/').equals(RETIRED_RELAY_URL, ignoreCase = true)
     private val activeRelayUrl = savedRelayUrl.takeIf { it.isNotBlank() && !retiredRelay }
         ?: DEFAULT_RELAY_URL
+    internal val sourceApiToken = context.getSystemService(RestrictionsManager::class.java)
+        ?.applicationRestrictions?.getString("source_api_token")?.trim()
+        ?.takeIf { value -> value.length <= 4096 && value.all { it.code in 33..126 } }.orEmpty()
 
     private val _notificationsEnabled =
         MutableStateFlow(prefs.getBoolean(KEY_NOTIFICATIONS, true))
@@ -50,8 +54,11 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
         MutableStateFlow(activeRelayUrl)
     private val _playbackRelayToken =
         MutableStateFlow(
-            if (retiredRelay || savedRelayUrl.isBlank()) ""
-            else prefs.getString(KEY_RELAY_TOKEN, "").orEmpty()
+            when {
+                activeRelayUrl == DEFAULT_RELAY_URL && sourceApiToken.isNotEmpty() -> sourceApiToken
+                retiredRelay || savedRelayUrl.isBlank() -> ""
+                else -> prefs.getString(KEY_RELAY_TOKEN, "").orEmpty()
+            }
         )
     private val _downloadFolderUri =
         MutableStateFlow(prefs.getString(KEY_DOWNLOAD_FOLDER, "").orEmpty())

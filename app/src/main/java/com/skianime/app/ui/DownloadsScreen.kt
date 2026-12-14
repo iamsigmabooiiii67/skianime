@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -35,7 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skianime.app.AppContainer
 import com.skianime.app.data.DownloadState
+import com.skianime.app.data.EpisodeDownload
 import com.skianime.app.data.EpisodeDownloads
+import com.skianime.app.data.bulkRemoval
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -50,15 +54,55 @@ fun DownloadsScreen(
     var filter by remember { mutableStateOf("All") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val filtered = downloads.filter { download ->
-        when (filter) {
-            "Active" -> download.state == DownloadState.RUNNING || download.state == DownloadState.QUEUED
-            "Completed" -> download.state == DownloadState.COMPLETE
-            "Attention" -> download.state == DownloadState.FAILED || download.state == DownloadState.PAUSED || download.state == DownloadState.CANCELLED
-            else -> true
-        }
-    }.sortedWith(compareBy({ it.anime.displayTitle.lowercase() }, { it.episode }, { it.audio.label }))
-    val totalBytes = downloads.filter { it.state == DownloadState.COMPLETE }.sumOf { it.bytes }
+    var pendingRemoval by remember { mutableStateOf<List<EpisodeDownload>>(emptyList()) }
+    val filtered = remember(downloads, filter) {
+        downloads.filter { download ->
+            when (filter) {
+                "Active" -> download.state == DownloadState.RUNNING || download.state == DownloadState.QUEUED
+                "Completed" -> download.state == DownloadState.COMPLETE
+                "Attention" -> download.state == DownloadState.FAILED || download.state == DownloadState.PAUSED || download.state == DownloadState.CANCELLED
+                else -> true
+            }
+        }.sortedWith(compareBy({ it.anime.displayTitle.lowercase() }, { it.episode }, { it.audio.label }))
+    }
+    val completed = downloads.filter { it.state == DownloadState.COMPLETE }
+    val totalBytes = completed.sumOf { it.bytes }
+    val byShow = remember(completed) {
+        completed.groupBy { it.anime.id }.values.map { group ->
+            group.first().anime.displayTitle to group.sumOf { it.bytes }
+        }.sortedByDescending { it.second }.take(5)
+    }
+    val removable = filtered.bulkRemoval(completedOnly = filter == "Completed")
+    if (pendingRemoval.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingRemoval = emptyList() },
+            title = { Text("Delete episode files?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("${pendingRemoval.size} selected · ${formatDownloadBytes(pendingRemoval.sumOf { it.bytes })}. This cannot be undone.")
+                    LazyColumn(Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(pendingRemoval, key = { it.id }) { Text(it.displayLabel) }
+                    }
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingRemoval = emptyList() }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    val selected = pendingRemoval
+                    pendingRemoval = emptyList()
+                    scope.launch {
+                        for (entry in selected) {
+                            try {
+                                EpisodeDownloads.remove(context, entry.id, entry)
+                            } catch (failure: java.io.IOException) {
+                                Toast.makeText(context, failure.message, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }) { Text("Delete files", color = MaterialTheme.colorScheme.error) }
+            }
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -93,16 +137,6 @@ fun DownloadsScreen(
                             )
                         }
                     }
-                    val byShow = downloads
-                        .filter { it.state == DownloadState.COMPLETE }
-                        .groupBy { it.anime.id }
-                        .entries
-                        .map { (animeId, entriesForShow) ->
-                            val title = entriesForShow.firstOrNull()?.anime?.displayTitle.orEmpty()
-                            title to entriesForShow.sumOf { it.bytes }
-                        }
-                        .sortedByDescending { it.second }
-                        .take(5)
                     if (byShow.isNotEmpty()) {
                         Text(
                             byShow.joinToString("\n") { (title, bytes) -> "$title · ${formatDownloadBytes(bytes)}" },
@@ -111,30 +145,17 @@ fun DownloadsScreen(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = {
-                                downloads.filter {
-                                    it.state == DownloadState.PAUSED || it.state == DownloadState.FAILED
-                                }.forEach { EpisodeDownloads.resume(context, it.id) }
+                        val paused = filtered.filter { it.state == DownloadState.PAUSED }
+                        if (paused.isNotEmpty()) {
+                            TextButton(onClick = { paused.forEach { EpisodeDownloads.resume(context, it.id) } }) {
+                                Text("Resume paused")
                             }
-                        ) { Text("Resume paused") }
-                        TextButton(
-                            onClick = {
-                                scope.launch {
-                                    downloads.filter {
-                                        it.state == DownloadState.COMPLETE ||
-                                            it.state == DownloadState.FAILED ||
-                                            it.state == DownloadState.CANCELLED
-                                    }.forEach { finished ->
-                                        try {
-                                            EpisodeDownloads.remove(context, finished.id)
-                                        } catch (failure: java.io.IOException) {
-                                            Toast.makeText(context, failure.message, Toast.LENGTH_LONG).show()
-                                        }
-                                    }
-                                }
+                        }
+                        if (removable.isNotEmpty()) {
+                            TextButton(onClick = { pendingRemoval = removable }) {
+                                Text(if (filter == "Completed") "Delete completed (${removable.size})" else "Clear failed and cancelled")
                             }
-                        ) { Text("Clear finished") }
+                        }
                     }
                 }
             }
@@ -188,15 +209,7 @@ fun DownloadsScreen(
                             TextButton(onClick = { onOpenDetail(download.anime.id) }) { Text("Details") }
                             TextButton(
                                 enabled = download.state != DownloadState.RUNNING && download.state != DownloadState.QUEUED,
-                                onClick = {
-                                    scope.launch {
-                                        try {
-                                            EpisodeDownloads.remove(context, download.id)
-                                        } catch (failure: java.io.IOException) {
-                                            Toast.makeText(context, failure.message, Toast.LENGTH_LONG).show()
-                                        }
-                                    }
-                                }
+                                onClick = { pendingRemoval = listOf(download) }
                             ) { Text("Remove") }
                         }
                     }

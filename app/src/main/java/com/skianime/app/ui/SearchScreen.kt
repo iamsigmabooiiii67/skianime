@@ -46,18 +46,32 @@ import com.skianime.app.AppContainer
 import com.skianime.app.data.Anime
 import kotlinx.coroutines.CancellationException
 
+internal class SearchResults : androidx.lifecycle.ViewModel() {
+    var page by mutableIntStateOf(1)
+    var loadedPage = 0
+    var endReached by mutableStateOf(false)
+    var items by mutableStateOf<List<Anime>>(emptyList())
+
+    fun reset() {
+        page = 1
+        loadedPage = 0
+        endReached = false
+        items = emptyList()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var submittedQuery by rememberSaveable { mutableStateOf("") }
     var attempt by remember { mutableIntStateOf(0) }
-    var page by rememberSaveable { mutableIntStateOf(1) }
+    val state = androidx.lifecycle.viewmodel.compose.viewModel<SearchResults>()
+    val page = state.page
     var yearFilter by rememberSaveable { mutableStateOf<Int?>(null) }
     var formatFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var statusFilter by rememberSaveable { mutableStateOf<String?>(null) }
-    var endReached by remember { mutableStateOf(false) }
-    var results by remember { mutableStateOf<List<Anime>>(emptyList()) }
+    val results = state.items
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val history by container.settings.searchHistory.collectAsStateWithLifecycle()
@@ -68,9 +82,7 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
         if (text.isBlank()) return
         query = text.trim()
         submittedQuery = query
-        page = 1
-        endReached = false
-        results = emptyList()
+        state.reset()
         attempt++
         container.settings.addSearch(query)
         keyboard?.hide()
@@ -78,24 +90,24 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
     }
 
     fun loadMore() {
-        if (!loading && !endReached) page++
+        if (loading || state.endReached) return
+        if (error != null) attempt++ else state.page = state.loadedPage + 1
     }
 
     fun applySearchFilters() {
-        page = 1
-        endReached = false
-        results = emptyList()
+        state.reset()
         attempt++
     }
 
     LaunchedEffect(submittedQuery, attempt, page, yearFilter, formatFilter, statusFilter) {
-        if (submittedQuery.isEmpty()) return@LaunchedEffect
+        if (submittedQuery.isEmpty() || state.loadedPage == page) return@LaunchedEffect
         loading = true
         error = null
         runCatching { container.repo.search(submittedQuery, page, yearFilter, formatFilter, statusFilter) }
             .onSuccess { pageResults ->
-                results = if (page == 1) pageResults else (results + pageResults).distinctBy { it.id }
-                endReached = pageResults.size < 24
+                state.items = (state.items + pageResults).distinctBy { it.id }
+                state.loadedPage = page
+                state.endReached = pageResults.size < 24
             }
             .onFailure {
                 if (it is CancellationException) throw it
@@ -118,9 +130,7 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
                         IconButton(onClick = {
                             query = ""
                             submittedQuery = ""
-                            page = 1
-                            endReached = false
-                            results = emptyList()
+                            state.reset()
                             error = null
                             loading = false
                         }) {
@@ -205,9 +215,9 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
                         message = "Look up a favorite or discover a story you haven't watched yet."
                     )
 
-                    loading -> AnimeGridSkeleton()
+                    loading && results.isEmpty() -> AnimeGridSkeleton()
 
-                    error != null -> ErrorBox(error.orEmpty(), onRetry = { search(submittedQuery) })
+                    error != null && results.isEmpty() -> ErrorBox(error.orEmpty(), onRetry = { search(submittedQuery) })
 
                     results.isEmpty() -> EmptyState(
                         icon = Icons.Default.Search,
@@ -217,12 +227,12 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
 
                     else -> Column(Modifier.fillMaxSize()) {
                         AnimeGrid(animes = results, onOpen = onOpen, modifier = Modifier.weight(1f))
-                        if (!endReached) {
+                        if (!state.endReached) {
                             TextButton(
                                 onClick = { loadMore() },
                                 enabled = !loading,
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text(if (loading) "Loading..." else "Load more") }
+                            ) { Text(if (loading) "Loading..." else if (error != null) "Retry loading page $page" else "Load more") }
                         }
                     }
                 }

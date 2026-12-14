@@ -9,7 +9,6 @@ class AnimeRepository(
     private val anilist: AniListApi,
     private val mal: MalApi,
     private val anizone: AniZoneProvider,
-    private val anihq: AniHqProvider,
     private val anilight: AniLightProvider,
     private val anikoto: AnikotoProvider,
     private val anicrush: AniCrushProvider,
@@ -96,7 +95,6 @@ class AnimeRepository(
     private suspend fun fetchEpisodes(anime: Anime): List<Episode> {
         val attempts = listOf<Pair<String, suspend () -> List<Episode>>>(
             "AniZone" to { anizone.episodes(anime) },
-            "AniHQ" to { anihq.episodes(anime) },
             "AniLight" to { anilight.episodes(anime) },
             "Anikoto" to { anikoto.episodes(anime) },
             "AniCrush" to { anicrush.episodes(anime) },
@@ -104,7 +102,7 @@ class AnimeRepository(
         )
         val errors = mutableListOf<String>()
         for ((name, call) in attempts) {
-            val result = runCatching { call() }
+            val result = runCatching { call() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             result.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
             result.exceptionOrNull()?.message?.let { errors += "$name: $it" }
         }
@@ -323,9 +321,6 @@ class AnimeRepository(
         val zone = ProviderSpec("AniZone", "AniZone", "HLS · biggest library") {
                 anime, episode -> anizone.sources(anime, episode, audio)
         }
-        val hq = ProviderSpec("AniHQ", "AniHQ", "Sub & dub · WordPress") {
-                anime, episode -> anihq.sources(anime, episode, audio)
-        }
         val light = ProviderSpec("AniLight", "AniLight", "MP4 · signed tokens") {
                 anime, episode -> anilight.sources(anime, episode, audio)
         }
@@ -346,9 +341,9 @@ class AnimeRepository(
         }
 
         return if (audio == AudioPreference.DUB) {
-            listOf(light, three, hq, koto, crush, kaa, anv, zone)
+            listOf(light, koto, crush, kaa, anv, zone, three)
         } else {
-            listOf(three, hq, zone, light, koto, crush, kaa, anv)
+            listOf(zone, light, koto, crush, kaa, anv, three)
         }
     }
 

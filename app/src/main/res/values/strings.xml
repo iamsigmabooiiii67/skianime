@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="source_api_token">Source API access token</string>
     <string name="app_name">skianime</string>
     <string name="skip_opening">Skip opening</string>
     <string name="skip_ending">Skip ending</string>

@@ -29,6 +29,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.skianime.app.AppContainer
 import com.skianime.app.data.UpdateInfo
+import com.skianime.app.data.playableDownload
 import com.skianime.app.isTelevision
 import com.skianime.app.ui.theme.AppMotion
 
@@ -39,6 +40,15 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
     val route = backStackEntry?.destination?.route
     val showBar = isTopLevelRoute(route)
     var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    val sleepTimer = remember { PlaybackSleepTimer() }
+    LaunchedEffect(route) {
+        if (route != null && !route.startsWith("player/") && !route.startsWith("offline/")) sleepTimer.clear()
+    }
+
+    fun playRoute(id: Int, episode: Int): String {
+        val download = container.downloads.entries.value.playableDownload(id, episode, container.settings.audioPreference.value)
+        return if (download == null) "player/$id/$episode" else "offline/${download.id}"
+    }
 
     val configuration = LocalConfiguration.current
     val context = LocalContext.current
@@ -65,7 +75,8 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
     }
 
     LaunchedEffect(Unit) {
-        pendingUpdate = runCatching { container.updates.check() }.getOrNull()
+        pendingUpdate = runCatching { container.updates.check() }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
     }
 
     Scaffold(
@@ -98,7 +109,7 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                     HomeScreen(
                         container = container,
                         onOpen = { navController.navigate("detail/$it") },
-                        onResume = { id, episode -> navController.navigate("player/$id/$episode") },
+                        onResume = { id, episode -> navController.navigate(playRoute(id, episode)) },
                         onOpenLibrary = { navController.navigate("library") },
                         onOpenDownloads = { navController.navigate("downloads") }
                     )
@@ -146,6 +157,7 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                 ) { entry ->
                     OfflinePlayerScreen(
                         container = container,
+                        sleepTimer = sleepTimer,
                         downloadId = entry.arguments?.getString("id").orEmpty(),
                         onBack = { navController.popBackStack() },
                         onPlayDownload = { id ->
@@ -166,7 +178,7 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                         animeId = entry.arguments?.getInt("id") ?: 0,
                         onBack = { navController.popBackStack() },
                         onPlay = { anime, episode ->
-                            navController.navigate("player/${anime.id}/$episode")
+                            navController.navigate(playRoute(anime.id, episode))
                         },
                         onOpenAnime = { id -> navController.navigate("detail/$id") }
                     )
@@ -182,11 +194,12 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                     val id = entry.arguments?.getInt("id") ?: 0
                     PlayerScreen(
                         container = container,
+                        sleepTimer = sleepTimer,
                         animeId = id,
                         episode = entry.arguments?.getInt("ep") ?: 1,
                         onBack = { navController.popBackStack() },
                         onNextEpisode = { next ->
-                            navController.navigate("player/$id/$next") {
+                            navController.navigate(playRoute(id, next)) {
                                 popUpTo("player/{id}/{ep}") { inclusive = true }
                             }
                         }

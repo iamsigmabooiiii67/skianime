@@ -138,46 +138,44 @@ fun HomeScreen(
                     )
                 )
         ) {
-            when {
-                loading && animeList.isEmpty() -> AnimeGridSkeleton()
-
-                error != null && animeList.isEmpty() -> ErrorBox(
-                    error!!,
-                    onRetry = { attempt++ }
-                )
-
-                else -> AnimeGrid(
-                    animes = animeList,
-                    onOpen = onOpen,
-                    header = {
-                        Column(verticalArrangement = Arrangement.spacedBy(26.dp)) {
-                            if (trending.isNotEmpty()) {
-                                SpotlightCarousel(trending, onOpen)
+            AnimeGrid(
+                animes = animeList,
+                onOpen = onOpen,
+                header = {
+                    Column(verticalArrangement = Arrangement.spacedBy(26.dp)) {
+                        if (trending.isNotEmpty()) {
+                            SpotlightCarousel(trending, onOpen)
+                        }
+                        if (continueWatching.isNotEmpty()) {
+                            ContinueWatchingRow(
+                                continueWatching,
+                                onResume = onResume,
+                                onRemove = { container.watch.clearProgress(it) }
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(onClick = onOpenLibrary, modifier = Modifier.weight(1f)) {
+                                Text("Library")
                             }
-                            if (continueWatching.isNotEmpty()) {
-                                ContinueWatchingRow(
-                                    continueWatching,
-                                    onResume = onResume,
-                                    onRemove = { container.watch.clearProgress(it) }
-                                )
+                            OutlinedButton(onClick = onOpenDownloads, modifier = Modifier.weight(1f)) {
+                                Text("Downloads")
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedButton(onClick = onOpenLibrary, modifier = Modifier.weight(1f)) {
-                                    Text("Library")
-                                }
-                                OutlinedButton(onClick = onOpenDownloads, modifier = Modifier.weight(1f)) {
-                                    Text("Downloads")
-                                }
+                        }
+                        when {
+                            loading -> androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                            error != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Can't refresh the catalog. Your library and downloads are available.")
+                                OutlinedButton(onClick = { attempt++ }) { Text("Retry") }
                             }
-                            SectionHeader(
+                            else -> SectionHeader(
                                 title = "This season",
                                 subtitle = "Popular anime right now",
                                 trailing = "${animeList.size} titles"
                             )
                         }
                     }
-                )
-            }
+                }
+            )
         }
     }
 }

@@ -135,7 +135,7 @@ private val GlassLightColors = lightColorScheme(
     onSecondaryContainer = Color(0xFF23191C),
     tertiary = Color(0xFF22695C),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xCC1E4D42),
+    tertiaryContainer = Color(0xCCB8F0E0),
     onTertiaryContainer = Color(0xFF1F4D42),
     background = Color(0xFFFFF7F9),
     onBackground = Color(0xFF23191C),
@@ -215,7 +215,16 @@ fun SkianimeTheme(
 
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            val palette = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (!useGlassScheme) palette else palette.copy(
+                surfaceVariant = palette.surfaceVariant.copy(alpha = 0.75f),
+                surfaceContainerLowest = palette.surfaceContainerLowest.copy(alpha = 0.85f),
+                surfaceContainerLow = palette.surfaceContainerLow.copy(alpha = 0.82f),
+                surfaceContainer = palette.surfaceContainer.copy(alpha = 0.78f),
+                surfaceContainerHigh = palette.surfaceContainerHigh.copy(alpha = 0.79f),
+                surfaceContainerHighest = palette.surfaceContainerHighest.copy(alpha = 0.82f),
+                outlineVariant = palette.outline.copy(alpha = 0.55f)
+            )
         }
 
         darkTheme -> if (useGlassScheme) GlassDarkColors else DarkColors
@@ -233,7 +242,7 @@ fun SkianimeTheme(
         }
     }
 
-    CompositionLocalProvider(LocalUiStyle provides uiStyle) {
+    CompositionLocalProvider(LocalUiStyle provides if (useGlassScheme) UiStyle.GLASS else UiStyle.SOLID) {
         MaterialTheme(
             colorScheme = colorScheme,
             shapes = AppShapes,
