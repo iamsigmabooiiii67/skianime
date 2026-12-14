@@ -1,5 +1,22 @@
 # Current work
 
+## Required before every release
+
+Check the user's phone with `adb devices -l`, build the candidate in GitHub Actions, verify its signature and install it with `adb install -r` over the existing app. Test the candidate on the phone through ADB. Record the Actions run, APK hash, phone model and test results. Hold publication until the phone checks pass and the user approves the release.
+
+## v0.9.27 reliability and offline playback
+
+The user approved release on 2026-12-14 after testing the Phase 1 preview. The only Android change since the tested build is the version bump to 0.9.27 (36).
+
+- [x] [Regression run 49330041401](https://github.com/iamsigmabooiiii67/skianime/actions/runs/49330041401) passed all 130 Android tests. [Preview run 49330041500](https://github.com/iamsigmabooiiii67/skianime/actions/runs/49330041500) at `db141af` passed 48 server tests and seven emulator UI tests, including D-pad selection and focus in the player.
+- [x] The [universal APK](https://github.com/iamsigmabooiiii67/skianime/actions/runs/49330041500/artifacts/16781190530) is 3,354,309 bytes. Its SHA-256 is `a5df3737acca736a98db33f8ad432378b7a5eddae2bc80d70357f3a6512bd0f3`. The preview keeps version 0.9.26 (35). Verified ARMv7, the TV launcher, optional touchscreen, both account callbacks and the compiled Baseline Profile.
+- [x] Upgraded the Galaxy S24+ (SM-S926N, Android 16) from v0.9.25 via `adb install -r`. The installed APK matches the Actions hash. Both APKs have signer SHA-256 `0eb25f4daac4b6d7625882e7fedab303c60b4ddf23390d03358f13d9422b6e35`. Android retained the original install date and app ID.
+- [x] Verified live Home and search, retained Continue Watching entries, account connections, Glass with wallpaper colors and the Sub setting on the phone. Cowboy Bebop episode 1 played through AniLight with H.264 video, AAC audio and soft subtitles. ADB confirmed picture-in-picture and return to fullscreen.
+- [x] API 34 emulator median initial display was 849 ms with the profile and 935 ms without it. Settings scroll recorded a median of 70 frames and a CPU frame time of 94.9 ms at the 95th percentile. The phone's first cold launch took 187 ms in `am start -W`. A post-launch sample showed 94,048 KiB PSS.
+- [x] Local staging verified AniZone Sub and AniLight Sub and Dub on Boruto 92, Naruto 1, Demon Slayer 1 and Cowboy Bebop 2. Authenticated pairing passed with synthetic data. All six direct and relayed Boruto 92 checks returned H.264 video and AAC audio.
+- [ ] Verify coverage on the deployment host and provision clients before enabling bearer authentication in production. The public API still lists 123Anime. Its host failed DNS resolution in staging. AnimeOnsen requires provider credentials and live checks.
+- [ ] Finish phone checks for downloads, offline autoplay and sleep timer expiry. Test D-pad navigation on physical Android TV hardware.
+
 ## v0.9.24 player and navigation preview
 
 Release approval: the user approved the v0.9.24 release on 2026-12-11. Phone installation and physical-device testing remain pending because the device was disconnected; do not claim physical-device confirmation.
@@ -54,6 +71,7 @@ Release approval: the user approved the v0.9.24 release on 2026-12-11. Phone ins
 - [x] Glass color schemes for dark and light themes, with an opaque fallback on TV, low-RAM and 32-bit devices.
 - [x] Glass borders on the navigation dock/rail and player panel, plus shared screen fade transitions and spring press motion in navigation.
 - [x] Verify this batch in GitHub Actions on `player-ui-refresh` (preview run `49156488874` at code commit `d4304bb`, strengthened glass rerun `49160590908` at `9742559`, pager-disposal guard run `49163205397` at `c60a40c`; latest APK 3,369,837 bytes, SHA-256 `0496a607648b9ebeaabf04b009f1f5d52109cf92870e1bf6fc4c732bf5079dec`). Do not publish a new version without approval.
+- [x] Publish v0.9.26 through Actions after approval (release run `49164968246` at `d4b78c6`; published asset 3,369,837 bytes, SHA-256 `7e9bd655b800a82f2522ca1348295e5498a68536b8331814322c4fbe457fda47`, signer matches v0.9.25).
 - [ ] Check glass readability, focus borders and frame times on the Galaxy S24+ and Android TV.
 
 ## v0.9.23 upgrade

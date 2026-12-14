@@ -16,8 +16,8 @@ android {
         applicationId = "com.skianime.app"
         minSdk = 25
         targetSdk = 36
-        versionCode = 35
-        versionName = "0.9.26"
+        versionCode = 36
+        versionName = "0.9.27"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
