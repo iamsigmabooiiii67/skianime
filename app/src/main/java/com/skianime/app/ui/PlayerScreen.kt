@@ -2023,7 +2023,7 @@ private fun VideoPlayer(
                     setShowNextButton(false)
                     setShowPreviousButton(false)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    this.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     controllerShowTimeoutMs = 4000
                     controllerHideOnTouch = true
                     setControllerVisibilityListener(

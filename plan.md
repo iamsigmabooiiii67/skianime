@@ -164,6 +164,12 @@ The user connected and authorized the Galaxy S24+ (SM-S926N), Android 16, runnin
 - The visible "Last crash" message corresponded to Android's `LOW_MEMORY` exit for a cached process (importance 400), not an exception. The current source now excludes this routine event, labels reports "Last app exit" and persists system-exit dismissal. Four added diagnostics tests await Actions.
 - Verification of the exact new APK, playback, PiP, offline handoff, decoder behavior and physical Android TV remains open.
 
+### Actions execution
+
+The user authorized committing/pushing the candidate and running preview/regression Actions. Commit `31100c9` was pushed to `player-ui-refresh`; no release or deployment was triggered.
+
+- Preview run `51085607422` and Regression run `51085607476` passed Node/Cloudflare/Python checks, then failed Kotlin compilation at the player view's unqualified `resizeMode` assignment. It resolved to the function parameter. The assignment is now explicitly `this.resizeMode`; verification continues in Actions only.
+
 ## Preserved product roadmap
 
 Starting from [v0.9.26](https://github.com/iamsigmabooiiii67/skianime/releases/tag/v0.9.26), the roadmap covers six development phases and a final stabilization phase for v1.0.0. The target versions and priorities are proposals. Each phase gets its own GitHub Actions preview APK for testing before release approval.
