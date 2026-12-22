@@ -1,10 +1,14 @@
 package com.skianime.app.data
 
 import android.content.Context
+import com.skianime.app.data.WatchBackupFormat.KEY_CONTINUE
+import com.skianime.app.data.WatchBackupFormat.MAX_CONTINUE
+import com.skianime.app.data.WatchBackupFormat.PREFIX_WATCHED
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 data class ContinueEntry(
@@ -34,6 +38,7 @@ class WatchStore(context: Context) {
     fun progress(animeId: Int): ContinueEntry? =
         _continueWatching.value.firstOrNull { it.animeId == animeId }
 
+    @Synchronized
     fun watchedEpisodes(animeId: Int): Set<Int> {
         watchedCache[animeId]?.let { return it.toSet() }
         val raw = prefs.getString(watchedKey(animeId), null) ?: return emptySet()
@@ -42,6 +47,7 @@ class WatchStore(context: Context) {
         return set.toSet()
     }
 
+    @Synchronized
     fun setEpisodeWatched(animeId: Int, episode: Int, watched: Boolean) {
         val set = watchedCache.getOrPut(animeId) {
             prefs.getString(watchedKey(animeId), null)
@@ -52,6 +58,7 @@ class WatchStore(context: Context) {
         prefs.edit().putString(watchedKey(animeId), set.sorted().joinToString(",")).apply()
     }
 
+    @Synchronized
     fun saveProgress(anime: Anime, episode: Int, positionMs: Long, durationMs: Long = 0) {
         val previous = progress(anime.id)
         val effectiveDuration = when {
@@ -75,6 +82,7 @@ class WatchStore(context: Context) {
         _continueWatching.value = updated
     }
 
+    @Synchronized
     fun clearProgress(animeId: Int) {
         val updated = _continueWatching.value.filterNot { it.animeId == animeId }
         persistContinue(updated)
@@ -88,41 +96,35 @@ class WatchStore(context: Context) {
 
     private fun loadContinue(): List<ContinueEntry> {
         val raw = prefs.getString(KEY_CONTINUE, null) ?: return emptyList()
-        return runCatching {
+        return try {
+            checkWatchBackupSize(raw)
             val array = JSONArray(raw)
-            (0 until array.length()).mapNotNull { index ->
+            // Keep legacy on-device progress readable even if a player saved position past duration.
+            (0 until minOf(array.length(), MAX_CONTINUE)).mapNotNull { index ->
                 val obj = array.optJSONObject(index) ?: return@mapNotNull null
                 ContinueEntry(
                     animeId = obj.optInt("id"),
                     title = obj.optString("title"),
-                    cover = obj.optString("cover").takeIf { it.isNotBlank() },
+                    cover = if (obj.isNull("cover")) null else obj.optString("cover").takeIf { it.isNotBlank() },
                     episode = obj.optInt("episode"),
                     positionMs = obj.optLong("position"),
                     updatedAt = obj.optLong("updated"),
                     durationMs = obj.optLong("duration").coerceAtLeast(0)
                 )
-            }
-        }.getOrDefault(emptyList())
+            }.distinctBy { it.animeId }.sortedByDescending { it.updatedAt }
+        } catch (_: WatchBackupException) {
+            emptyList()
+        } catch (_: JSONException) {
+            emptyList()
+        }
     }
 
     private fun persistContinue(entries: List<ContinueEntry>) {
-        val array = JSONArray()
-        entries.forEach { entry ->
-            array.put(
-                JSONObject()
-                    .put("id", entry.animeId)
-                    .put("title", entry.title)
-                    .put("cover", entry.cover ?: JSONObject.NULL)
-                    .put("episode", entry.episode)
-                    .put("position", entry.positionMs)
-                    .put("updated", entry.updatedAt)
-                    .put("duration", entry.durationMs)
-            )
-        }
-        prefs.edit().putString(KEY_CONTINUE, array.toString()).apply()
+        prefs.edit().putString(KEY_CONTINUE, WatchBackupFormat.encodeContinue(entries)).apply()
     }
 
     /** Everything this store owns, so progress can survive an uninstall. */
+    @Synchronized
     fun export(): String {
         val watched = JSONObject()
         for ((key, value) in prefs.all) {
@@ -131,36 +133,24 @@ class WatchStore(context: Context) {
             }
         }
         return JSONObject()
-            .put("version", BACKUP_VERSION)
+            .put("version", WatchBackupFormat.VERSION)
             .put("watched", watched)
             .toString(2)
     }
 
-    fun import(raw: String): Int {
-        val root = runCatching { JSONObject(raw) }.getOrNull()
-            ?: error("That file is not a skianime backup")
-        val watched = root.optJSONObject("watched") ?: error("That file is not a skianime backup")
-
-        val editor = prefs.edit()
-        var restored = 0
-        for (key in watched.keys()) {
-            if (key != KEY_CONTINUE && !key.startsWith(PREFIX_WATCHED)) continue
-            editor.putString(key, watched.optString(key))
-            restored++
+    fun import(raw: String, checkCancelled: () -> Unit = {}): Int {
+        val parsed = WatchBackupFormat.parse(raw, checkCancelled)
+        synchronized(this) {
+            checkCancelled()
+            if (parsed.values.isEmpty()) return 0
+            val editor = prefs.edit()
+            parsed.values.forEach { (key, value) -> editor.putString(key, value) }
+            editor.apply()
+            watchedCache.clear()
+            parsed.continueWatching?.let { _continueWatching.value = it }
         }
-        editor.apply()
-
-        watchedCache.clear()
-        _continueWatching.value = loadContinue()
-        return restored
+        return parsed.values.size
     }
 
     private fun watchedKey(animeId: Int) = "$PREFIX_WATCHED$animeId"
-
-    private companion object {
-        const val KEY_CONTINUE = "continue_watching"
-        const val PREFIX_WATCHED = "watched_"
-        const val MAX_CONTINUE = 24
-        const val BACKUP_VERSION = 1
-    }
 }

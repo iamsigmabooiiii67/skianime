@@ -96,6 +96,22 @@ test("preserves unsatisfiable ranges so downloads can restart a changed resource
   assert.equal(result.response.body, null);
 });
 
+test("preserves 416 target metadata even when its discarded error body is compressed", async () => {
+  const result = await fetchRelayResource({
+    url: "https://media.example/video.mp4", referer: "https://provider.example/watch/1",
+    range: "bytes=1000-", config, providers: new Map(), resolveDns: false,
+    fetchImpl: async () => new Response("discarded error", { status: 416, headers: {
+      "content-encoding": "gzip", "content-range": "bytes */100", "content-length": "15", etag: '"changed"',
+    } }),
+  });
+  assert.equal(result.response.status, 416);
+  assert.equal(result.response.headers.get("content-range"), "bytes */100");
+  assert.equal(result.response.headers.get("etag"), '"changed"');
+  assert.equal(result.response.headers.get("content-encoding"), null);
+  assert.equal(result.response.headers.get("content-length"), null);
+  assert.equal(result.response.body, null);
+});
+
 test("validates every redirect target", async () => {
   const fetchImpl = async () => new Response(null, { status: 302, headers: { location: "https://evil.example/video.mp4" } });
   await assert.rejects(() => fetchRelayResource({
@@ -179,6 +195,20 @@ test("copies upstream headers to the actual Node ServerResponse interface", () =
   assert.equal(headers["content-type"], "video/mp4");
   assert.equal(headers["accept-ranges"], "bytes");
   assert.equal(headers["content-range"], "bytes 0-9/100");
+});
+
+test("does not copy encoded representation metadata after native fetch decodes a body", () => {
+  for (const encoding of ["gzip", "deflate", "br"]) {
+    const headers = new Headers();
+    copyUpstreamHeaders(new Response(null, { headers: {
+      "content-type": "text/vtt", "content-encoding": encoding, "content-length": "100",
+      "content-range": "bytes 0-99/100", "accept-ranges": "bytes", etag: '"encoded"',
+    } }), headers);
+    assert.equal(headers.get("content-type"), "text/vtt");
+    for (const name of ["content-encoding", "content-length", "content-range", "accept-ranges", "etag"]) {
+      assert.equal(headers.has(name), false, `${encoding}: ${name}`);
+    }
+  }
 });
 
 test("accepts real TS bytes with a false HTML Content-Type while rejecting actual HTML", async () => {

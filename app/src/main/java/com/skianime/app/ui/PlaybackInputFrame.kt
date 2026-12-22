@@ -1,0 +1,87 @@
+package com.skianime.app.ui
+
+import android.content.Context
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.widget.FrameLayout
+import androidx.annotation.OptIn
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import com.skianime.app.R
+
+@OptIn(UnstableApi::class)
+internal class PlaybackInputFrame(context: Context) : FrameLayout(context) {
+    val playerView = LayoutInflater.from(context).inflate(R.layout.playback_view, this, false) as RemotePlayerView
+    private var inputLocked = false
+    private var awaitTouchDown = false
+    private val downKeys = mutableSetOf<Int>()
+    private val blockedKeys = mutableSetOf<Int>()
+
+    init {
+        addView(playerView)
+    }
+
+    fun bind(player: Player, screenLocked: Boolean, controlsLocked: Boolean, inPip: Boolean, active: Boolean) {
+        // Detaching a PlayerView clears both its video surface and its subtitle cues.
+        if (playerView.player !== player) playerView.player = player
+        val locked = screenLocked || controlsLocked || inPip || !active
+        if (locked && !inputLocked) {
+            awaitTouchDown = true
+            blockedKeys += downKeys
+            downKeys.clear()
+            val now = SystemClock.uptimeMillis()
+            val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+            try {
+                super.dispatchTouchEvent(cancel)
+            } finally {
+                cancel.recycle()
+            }
+            playerView.clearFocus()
+        }
+        inputLocked = locked
+        playerView.useController = active && !inPip && !screenLocked
+        playerView.setControlsLocked((controlsLocked || screenLocked) && !inPip)
+        playerView.importantForAccessibility = if (inputLocked) {
+            IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        } else {
+            IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
+        if (inPip || screenLocked || !active) playerView.hideController()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (inputLocked) return true
+        if (awaitTouchDown && event.actionMasked != MotionEvent.ACTION_DOWN) return true
+        awaitTouchDown = false
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        inputLocked || super.dispatchGenericMotionEvent(event)
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val passthrough = when (event.keyCode) {
+            KeyEvent.KEYCODE_BACK,
+            KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_VOLUME_MUTE -> true
+            else -> false
+        }
+        if (inputLocked) {
+            if (passthrough) return false
+            if (event.action == KeyEvent.ACTION_DOWN) blockedKeys += event.keyCode
+            if (event.action == KeyEvent.ACTION_UP) blockedKeys -= event.keyCode
+            return true
+        }
+        if (event.keyCode in blockedKeys) {
+            if (event.action == KeyEvent.ACTION_UP) blockedKeys -= event.keyCode
+            if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return true
+            blockedKeys -= event.keyCode
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) downKeys += event.keyCode
+        if (event.action == KeyEvent.ACTION_UP) downKeys -= event.keyCode
+        return super.dispatchKeyEvent(event)
+    }
+}

@@ -1,5 +1,7 @@
 # Player and navigation preview
 
+Historical v0.9.24 preview record. Release-state statements and unchecked acceptance items below describe that preview's review date, not the current branch. Later approvals/releases are recorded in `TASKS.md`; current v0.9.28 stabilization and release gates are in `plan.md`. Preserve these measurements as historical evidence.
+
 Publication is on hold at the user's request. Build only with GitHub Actions on `player-ui-refresh`, verify and install the preview on the connected phone, then present it for approval. Do not advance `main` or publish a release until approval is given.
 
 The replacement workflow is `.github/workflows/android-preview.yml`. It starts on preview-branch pushes and retains regression tests, emulator UI checks and screenshots, Baseline Profile generation, performance measurements and APK verification. It uses read-only repository permissions and uploads artifacts without publishing a release.

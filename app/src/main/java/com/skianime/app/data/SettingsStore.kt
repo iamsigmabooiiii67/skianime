@@ -5,6 +5,7 @@ import android.content.RestrictionsManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
@@ -50,6 +51,16 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     private val _playbackSpeed = MutableStateFlow(
         prefs.getFloat("playback_speed", 1f).takeIf { it.isFinite() }?.coerceIn(0.5f, 2f) ?: 1f
     )
+    private val _seekIntervalSeconds = MutableStateFlow(
+        prefs.getInt("player_seek_interval", 10).takeIf { it in SEEK_INTERVALS } ?: 10
+    )
+    private val _autoplayCountdownSeconds = MutableStateFlow(
+        prefs.getInt("autoplay_countdown_seconds", 5).takeIf { it in AUTOPLAY_COUNTDOWNS } ?: 5
+    )
+    private val _stopAtEpisodeEnd = MutableStateFlow(prefs.getBoolean("stop_at_episode_end", false))
+    private val _playerGestures = MutableStateFlow(
+        PlayerGestureSettings.decode(prefs.getString("player_gestures", null))
+    )
     private val _playbackRelayUrl =
         MutableStateFlow(activeRelayUrl)
     private val _playbackRelayToken =
@@ -89,6 +100,10 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     val watchSyncEnabled: StateFlow<Boolean> = _watchSyncEnabled.asStateFlow()
     val autoplayNextEpisode: StateFlow<Boolean> = _autoplayNextEpisode.asStateFlow()
     val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+    val seekIntervalSeconds: StateFlow<Int> = _seekIntervalSeconds.asStateFlow()
+    val autoplayCountdownSeconds: StateFlow<Int> = _autoplayCountdownSeconds.asStateFlow()
+    val stopAtEpisodeEnd: StateFlow<Boolean> = _stopAtEpisodeEnd.asStateFlow()
+    val playerGestures: StateFlow<PlayerGestureSettings> = _playerGestures.asStateFlow()
     val playbackRelayUrl: StateFlow<String> = _playbackRelayUrl.asStateFlow()
     val playbackRelayToken: StateFlow<String> = _playbackRelayToken.asStateFlow()
     val downloadFolderUri: StateFlow<String> = _downloadFolderUri.asStateFlow()
@@ -188,6 +203,28 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
         _playbackSpeed.value = safe
     }
 
+    fun setSeekIntervalSeconds(value: Int) {
+        val safe = value.takeIf { it in SEEK_INTERVALS } ?: 10
+        prefs.edit().putInt("player_seek_interval", safe).apply()
+        _seekIntervalSeconds.value = safe
+    }
+
+    fun setAutoplayCountdownSeconds(value: Int) {
+        val safe = value.takeIf { it in AUTOPLAY_COUNTDOWNS } ?: 5
+        prefs.edit().putInt("autoplay_countdown_seconds", safe).apply()
+        _autoplayCountdownSeconds.value = safe
+    }
+
+    fun setStopAtEpisodeEnd(value: Boolean) {
+        prefs.edit().putBoolean("stop_at_episode_end", value).apply()
+        _stopAtEpisodeEnd.value = value
+    }
+
+    fun setPlayerGestures(value: PlayerGestureSettings) {
+        prefs.edit().putString("player_gestures", value.encode()).apply()
+        _playerGestures.value = value
+    }
+
     fun setPlaybackRelay(url: String, token: String) {
         prefs.edit()
             .putString(KEY_RELAY_URL, url)
@@ -244,5 +281,39 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
         const val DEFAULT_RELAY_URL = "$SOURCE_PROXY_URL/api/proxy"
         const val KEY_SEARCH_HISTORY = "search_history"
         const val MAX_SEARCH_HISTORY = 12
+        val SEEK_INTERVALS = setOf(5, 10, 15, 30)
+        val AUTOPLAY_COUNTDOWNS = setOf(3, 5, 10, 15, 30)
+    }
+}
+
+data class PlayerGestureSettings(
+    val brightness: Boolean = true,
+    val volume: Boolean = true,
+    val swipeSeek: Boolean = true,
+    val doubleTapSeek: Boolean = true,
+    val holdToSpeed: Boolean = true,
+    val pinchToZoom: Boolean = true
+) {
+    fun encode(): String = JSONObject()
+        .put("brightness", brightness)
+        .put("volume", volume)
+        .put("swipeSeek", swipeSeek)
+        .put("doubleTapSeek", doubleTapSeek)
+        .put("holdToSpeed", holdToSpeed)
+        .put("pinchToZoom", pinchToZoom)
+        .toString()
+
+    companion object {
+        fun decode(raw: String?): PlayerGestureSettings = runCatching {
+            val value = JSONObject(raw.orEmpty())
+            PlayerGestureSettings(
+                brightness = value.optBoolean("brightness", true),
+                volume = value.optBoolean("volume", true),
+                swipeSeek = value.optBoolean("swipeSeek", true),
+                doubleTapSeek = value.optBoolean("doubleTapSeek", true),
+                holdToSpeed = value.optBoolean("holdToSpeed", true),
+                pinchToZoom = value.optBoolean("pinchToZoom", true)
+            )
+        }.getOrDefault(PlayerGestureSettings())
     }
 }

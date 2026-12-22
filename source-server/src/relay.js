@@ -19,6 +19,19 @@ const copiedHeaders = [
   "cache-control",
   "expires",
 ];
+const decodedEncodings = new Set(["gzip", "x-gzip", "deflate", "br"]);
+
+function decodedHeaders(headers) {
+  const output = new Headers(headers);
+  const encoding = output.get("content-encoding")?.trim().toLowerCase();
+  // Native fetch decodes these bodies but leaves the encoded representation's
+  // metadata intact. Its lengths, ranges and strong validators cannot be reused.
+  if (encoding && encoding !== "identity") {
+    for (const name of ["content-length", "content-range", "accept-ranges", "etag"]) output.delete(name);
+  }
+  output.delete("content-encoding");
+  return output;
+}
 
 function isUriAttribute(line) {
   return /^#EXT[^\r\n]*\bURI="/i.test(line);
@@ -60,8 +73,9 @@ export function rewriteHlsPlaylist(text, playlistUrl, { proxyBaseUrl, referer, v
 }
 
 function copyUpstreamHeaders(response, output) {
+  const headers = decodedHeaders(response.headers);
   for (const name of copiedHeaders) {
-    const value = response.headers.get(name);
+    const value = headers.get(name);
     if (value) {
       if (typeof output.setHeader === "function") output.setHeader(name, value);
       else output.set(name, value);
@@ -106,6 +120,12 @@ export async function fetchRelayResource({
       Object.assign(headers, await provider.headersFor(upstream.toString(), { signal }).catch(() => ({})));
     }
   }
+  for (const name of Object.keys(headers)) if (/^accept-encoding$/i.test(name)) delete headers[name];
+  headers["Accept-Encoding"] = "identity";
+  if (/\.m3u8?$/i.test(upstream.pathname)) {
+    delete headers.Range;
+    delete headers["If-Range"];
+  }
 
   const upstreamResult = await safeFetch(upstream, {
     allowedHosts: config.mediaHosts,
@@ -130,6 +150,15 @@ export async function fetchRelayResource({
     await response.body?.cancel?.().catch(() => {});
     throw new AppError("UPSTREAM_UNAVAILABLE", "The media provider is unavailable", 502, true);
   }
+  const encoding = response.headers.get("content-encoding")?.trim().toLowerCase();
+  if (encoding && encoding !== "identity") {
+    const supported = encoding.split(/\s*,\s*/).every((name) => decodedEncodings.has(name));
+    if (!supported || response.status === 206) {
+      await response.body?.cancel?.().catch(() => {});
+      throw new AppError("UPSTREAM_ENCODING", "The media provider returned an unsupported encoded response", 502, true);
+    }
+    response = new Response(response.body, { status: response.status, headers: decodedHeaders(response.headers) });
+  }
 
   const contentType = response.headers.get("content-type") || "";
   const playlistByUrl = /\.m3u8?(?:$|\?)/i.test(upstreamResult.url.pathname);
@@ -139,6 +168,10 @@ export async function fetchRelayResource({
     await response.body?.cancel?.().catch(() => {});
     throw new AppError("NO_STREAM", "No compatible stream was found", 502, true);
   }
+  if (isPlaylist && response.status === 206) {
+    await response.body?.cancel?.().catch(() => {});
+    throw new AppError("NO_STREAM", "The upstream response was a partial HLS playlist", 502, true);
+  }
   if (method === "HEAD") return { response, url: upstreamResult.url, isPlaylist };
   // Several providers disguise extensionless HLS as image/jpeg. Inspect a
   // bounded prefix and preserve it in the original stream without refetching.
@@ -146,46 +179,55 @@ export async function fetchRelayResource({
   const chunks = [];
   let prefixBytes = 0;
   if (reader) {
-    while (prefixBytes < 4096) {
-      const part = await reader.read();
-      if (part.done) break;
-      chunks.push(part.value); prefixBytes += part.value.byteLength;
-    }
-    const prefixBuffer = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), prefixBytes);
-    const prefix = prefixBuffer.toString("utf8", 0, 512);
-    if (/^\uFEFF?\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<\?xml|<MPD\b)/i.test(prefix)) {
-      await reader.cancel().catch(() => {});
-      throw new AppError("NO_STREAM", "The upstream response was not playable media", 502, true);
-    }
-    isPlaylist ||= /^\uFEFF?\s*#EXTM3U(?:\s|$)/i.test(prefix);
-    let skipped = 0;
-    let offset = rememberedOffset;
-    // ANV currently wraps MPEG-TS segments with a PNG header. Returning those
-    // bytes unchanged makes native players decode an image instead of video.
-    if (!isPlaylist && upstreamResult.url.hostname === "anv.to" && prefixBuffer.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) {
-      skipped = mpegTsOffset(prefixBuffer);
-      if (skipped < 0) {
-        await reader.cancel().catch(() => {});
-        throw new AppError("NO_STREAM", "The upstream segment has no valid video payload", 502, true);
+    try {
+      while (prefixBytes < 4096) {
+        const part = await reader.read();
+        if (part.done) break;
+        chunks.push(part.value); prefixBytes += part.value.byteLength;
       }
-      offset = skipped;
-      wrapperOffsets.set(upstream.toString(), offset, 5 * 60_000);
+      const prefixBuffer = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), prefixBytes);
+      const prefix = prefixBuffer.toString("utf8", 0, 512);
+      if (/^\uFEFF?\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<\?xml|<MPD\b)/i.test(prefix)) {
+        throw new AppError("NO_STREAM", "The upstream response was not playable media", 502, true);
+      }
+      isPlaylist ||= /^\uFEFF?\s*#EXTM3U(?:\s|$)/i.test(prefix);
+      if (isPlaylist && response.status === 206) {
+        throw new AppError("NO_STREAM", "The upstream response was a partial HLS playlist", 502, true);
+      }
+      let skipped = 0;
+      let offset = rememberedOffset;
+      // ANV currently wraps MPEG-TS segments with a PNG header. Returning those
+      // bytes unchanged makes native players decode an image instead of video.
+      if (!isPlaylist && upstreamResult.url.hostname === "anv.to" && prefixBuffer.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) {
+        skipped = mpegTsOffset(prefixBuffer);
+        if (skipped < 0) {
+          throw new AppError("NO_STREAM", "The upstream segment has no valid video payload", 502, true);
+        }
+        offset = skipped;
+        wrapperOffsets.set(upstream.toString(), offset, 5 * 60_000);
+      }
+      const signature = mediaSignature(prefixBuffer.subarray(skipped));
+      if (!isPlaylist && /^(?:text\/html|application\/json)\b/i.test(contentType) && !signature) {
+        throw new AppError("NO_STREAM", "The upstream response was not playable media", 502, true);
+      }
+      const normalizedType = !isPlaylist && /^(?:image\/|text\/html|application\/json)/i.test(contentType) ? ({ mpegts: "video/mp2t", mp4: "video/mp4", webm: "video/webm", ogg: "application/ogg" })[signature] : null;
+      const outputHeaders = mediaHeaders(response.headers, { offset, skipped, contentType: normalizedType });
+      response = new Response(new ReadableStream({
+        start(controller) { controller.enqueue(prefixBuffer.subarray(skipped)); },
+        async pull(controller) {
+          try { const next = await reader.read(); if (next.done) { reader.releaseLock(); controller.close(); } else controller.enqueue(next.value); }
+          catch (error) { reader.releaseLock(); controller.error(error); }
+        },
+        async cancel(reason) {
+          try { await reader.cancel(reason); }
+          finally { reader.releaseLock(); }
+        },
+      }), { status: response.status, headers: outputHeaders });
+    } catch (error) {
+      await reader.cancel(error).catch(() => {});
+      reader.releaseLock();
+      throw error;
     }
-    const signature = mediaSignature(prefixBuffer.subarray(skipped));
-    if (!isPlaylist && /^(?:text\/html|application\/json)\b/i.test(contentType) && !signature) {
-      await reader.cancel().catch(() => {});
-      throw new AppError("NO_STREAM", "The upstream response was not playable media", 502, true);
-    }
-    const normalizedType = !isPlaylist && /^(?:image\/|text\/html|application\/json)/i.test(contentType) ? ({ mpegts: "video/mp2t", mp4: "video/mp4", webm: "video/webm", ogg: "application/ogg" })[signature] : null;
-    const outputHeaders = mediaHeaders(response.headers, { offset, skipped, contentType: normalizedType });
-    response = new Response(new ReadableStream({
-      start(controller) { controller.enqueue(prefixBuffer.subarray(skipped)); },
-      async pull(controller) {
-        try { const next = await reader.read(); if (next.done) { reader.releaseLock(); controller.close(); } else controller.enqueue(next.value); }
-        catch (error) { controller.error(error); }
-      },
-      async cancel(reason) { await reader.cancel(reason).catch(() => {}); },
-    }), { status: response.status, headers: outputHeaders });
   }
   if (!isPlaylist) return { response, url: upstreamResult.url, isPlaylist: false };
   let text = (await readResponseBody(response, config.playlistLimit)).toString("utf8");

@@ -1,5 +1,6 @@
 package com.skianime.app.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -11,11 +12,14 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import kotlin.math.abs
 
-class AniZoneProvider(private val client: OkHttpClient) {
+class AniZoneProvider(
+    private val client: OkHttpClient,
+    private val site: String = BASE_URL
+) {
 
     suspend fun episodes(anime: Anime): List<Episode> = withContext(Dispatchers.IO) {
         val show = resolveShow(anime)
-        val html = get("$BASE_URL/anime/${show.slug}")
+        val html = get("$site/anime/${show.slug}")
         val found = parseEpisodes(html, show.slug)
         if (found.isEmpty()) error("AniZone has no episodes for ${anime.displayTitle}")
         found
@@ -25,15 +29,22 @@ class AniZoneProvider(private val client: OkHttpClient) {
         anime: Anime,
         episode: Int,
         audio: AudioPreference = AudioPreference.SUB
-    ): EpisodeSources =
-        withContext(Dispatchers.IO) {
+    ): EpisodeSources {
+        if (audio != AudioPreference.SUB) throw IOException("AniZone supports Sub only")
+        return withContext(Dispatchers.IO) {
             val show = resolveShow(anime)
-            val pageUrl = "$BASE_URL/anime/${show.slug}/$episode"
+            val pageUrl = "$site/anime/${show.slug}/$episode"
             val html = get(pageUrl)
             val player = parsePlayer(html)
                 ?: error("AniZone player data not found for episode $episode")
 
-            val manifest = runCatching { get(player.url, referer = pageUrl) }.getOrDefault("")
+            val manifest = try {
+                get(player.url, referer = pageUrl)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: IOException) {
+                ""
+            }
             val qualities = QUALITY.findAll(manifest)
                 .map { it.groupValues[1] + "p" }
                 .distinct()
@@ -46,10 +57,11 @@ class AniZoneProvider(private val client: OkHttpClient) {
                 qualities = qualities,
                 subtitles = player.subtitles,
                 kind = PlaybackKind.HLS,
-                audio = audio,
+                audio = AudioPreference.SUB,
                 provider = "AniZone"
             )
         }
+    }
 
     private fun resolveShow(anime: Anime): Show {
         val titles = listOfNotNull(anime.titleEnglish, anime.titleRomaji, anime.titleNative)
@@ -60,9 +72,13 @@ class AniZoneProvider(private val client: OkHttpClient) {
 
         var best: ZoneScoredShow? = null
         for (query in titles.take(5)) {
-            val html = runCatching {
-                get("$BASE_URL/anime?search=${encode(query)}")
-            }.getOrNull() ?: continue
+            val html = try {
+                get("$site/anime?search=${encode(query)}")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: IOException) {
+                continue
+            }
 
             for (show in parseSearch(html)) {
                 val score = bestTitleScore(titles, show.titles) + yearBonus(anime.seasonYear, show.year)
@@ -80,7 +96,7 @@ class AniZoneProvider(private val client: OkHttpClient) {
 
     private fun parseSearch(html: String): List<Show> {
         val array = jsonCalls(html)
-            .mapNotNull { raw -> runCatching { JSONArray(raw) }.getOrNull() }
+            .mapNotNull { raw -> runCatching { JSONArray(decodeEntities(raw)) }.getOrNull() }
             .firstOrNull { arr ->
                 (0 until arr.length()).any { arr.optJSONObject(it)?.has("slug") == true }
             } ?: return emptyList()
@@ -110,7 +126,7 @@ class AniZoneProvider(private val client: OkHttpClient) {
 
     private fun parseEpisodes(html: String, slug: String): List<Episode> {
         val array = jsonCalls(html)
-            .mapNotNull { raw -> runCatching { JSONArray(raw) }.getOrNull() }
+            .mapNotNull { raw -> runCatching { JSONArray(decodeEntities(raw)) }.getOrNull() }
             .firstOrNull { arr ->
                 (0 until arr.length()).any { index ->
                     arr.optJSONObject(index)?.optString("url")?.contains("/anime/$slug/") == true
@@ -137,7 +153,7 @@ class AniZoneProvider(private val client: OkHttpClient) {
                     title = title,
                     duration = item.optString("duration").takeIf { it.isNotBlank() },
                     image = item.optString("snapshot").takeIf { it.isNotBlank() },
-                    watchUrl = "$BASE_URL/anime/$slug/$number"
+                    watchUrl = "$site/anime/$slug/$number"
                 )
             }
         }
@@ -149,7 +165,7 @@ class AniZoneProvider(private val client: OkHttpClient) {
                 episodes += Episode(
                     number = number,
                     animeId = slug,
-                    watchUrl = "$BASE_URL/anime/$slug/$number"
+                    watchUrl = "$site/anime/$slug/$number"
                 )
             }
         }
@@ -158,7 +174,7 @@ class AniZoneProvider(private val client: OkHttpClient) {
     }
 
     private fun parsePlayer(html: String): PlayerData? {
-        val raw = jsonCalls(html).firstOrNull { it.contains("\"src\"") } ?: return null
+        val raw = jsonCalls(html).map(::decodeEntities).firstOrNull { it.contains("\"src\"") } ?: return null
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         val url = obj.optString("src").trim().takeIf { it.isNotEmpty() } ?: return null
 
@@ -185,12 +201,12 @@ class AniZoneProvider(private val client: OkHttpClient) {
         return PlayerData(url = absoluteUrl(url), subtitles = subtitles)
     }
 
-    private fun get(url: String, referer: String = "$BASE_URL/"): String {
+    private fun get(url: String, referer: String = "$site/"): String {
         val request = Request.Builder()
             .url(url)
             .header("Accept", "*/*")
             .header("Referer", referer)
-            .header("Origin", BASE_URL)
+            .header("Origin", site)
             .header("User-Agent", USER_AGENT)
             .build()
 
@@ -206,8 +222,8 @@ class AniZoneProvider(private val client: OkHttpClient) {
     private fun absoluteUrl(value: String): String = when {
         value.startsWith("http://") || value.startsWith("https://") -> value
         value.startsWith("//") -> "https:$value"
-        value.startsWith("/") -> "$BASE_URL$value"
-        else -> "$BASE_URL/$value"
+        value.startsWith("/") -> "$site$value"
+        else -> "$site/$value"
     }
 
     private fun yearBonus(year: Int?, candidate: Int?): Double {

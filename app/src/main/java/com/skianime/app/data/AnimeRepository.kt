@@ -54,9 +54,9 @@ class AnimeRepository(
     }
 
     suspend fun episodes(anime: Anime): List<Episode> {
-        freshEpisodes(anime.id)?.let { return it.value }
+        freshEpisodes(anime.id)?.let { return withKnownEpisodeNumbers(anime, it.value) }
         return episodeLock(anime.id).withLock {
-            freshEpisodes(anime.id)?.value ?: fetchEpisodes(anime).also {
+            freshEpisodes(anime.id)?.let { withKnownEpisodeNumbers(anime, it.value) } ?: fetchEpisodes(anime).also {
                 if (it.isNotEmpty()) putEpisodes(anime.id, it)
             }
         }
@@ -92,31 +92,16 @@ class AnimeRepository(
         episodeCache[id] = CachedEpisodes(value, System.nanoTime())
     }
 
-    private suspend fun fetchEpisodes(anime: Anime): List<Episode> {
-        val attempts = listOf<Pair<String, suspend () -> List<Episode>>>(
-            "AniZone" to { anizone.episodes(anime) },
-            "AniLight" to { anilight.episodes(anime) },
-            "Anikoto" to { anikoto.episodes(anime) },
-            "AniCrush" to { anicrush.episodes(anime) },
-            "KickAssAnime" to { kickass.episodes(anime) }
+    private suspend fun fetchEpisodes(anime: Anime): List<Episode> = discoverEpisodes(
+        anime,
+        listOf(
+            EpisodeAttempt("AniZone") { anizone.episodes(anime) },
+            EpisodeAttempt("AniLight") { anilight.episodes(anime) },
+            EpisodeAttempt("Anikoto") { anikoto.episodes(anime) },
+            EpisodeAttempt("AniCrush") { anicrush.episodes(anime) },
+            EpisodeAttempt("KickAssAnime") { kickass.episodes(anime) }
         )
-        val errors = mutableListOf<String>()
-        for ((name, call) in attempts) {
-            val result = runCatching { call() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-            result.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
-            result.exceptionOrNull()?.message?.let { errors += "$name: $it" }
-        }
-
-        if ((anime.episodes ?: 0) > 0) {
-            return (1..anime.episodes!!).map { number ->
-                Episode(number = number, animeId = "anilist:${anime.id}")
-            }
-        }
-
-        throw IOException(
-            errors.joinToString(" · ").ifBlank { "No episodes found for ${anime.displayTitle}" }
-        )
-    }
+    )
 
     fun sourceOptions(audio: AudioPreference): List<SourceOption> =
         (sourceProxy.options(audio).map { it.copy(note = "Server · ${it.note}") } +
@@ -138,6 +123,7 @@ class AnimeRepository(
         }
     }
 
+    /** [timeoutMs] bounds native attempts; server attempts retain their own budget inside [overallTimeoutMs]. */
     suspend fun sources(
         anime: Anime,
         episode: Int,
@@ -146,13 +132,29 @@ class AnimeRepository(
         preferred: String? = null,
         quality: String? = null,
         allowEmbed: Boolean = true,
-        timeoutMs: Long = SOURCE_ATTEMPT_TIMEOUT
+        timeoutMs: Long = SourceLookupBudgets.NATIVE_ATTEMPT_MS,
+        concurrency: Int = SourceLookupBudgets.DEFAULT_CONCURRENCY,
+        overallTimeoutMs: Long = SourceLookupBudgets.OVERALL_MS
+    ): EpisodeSources = sourceResult(overallTimeoutMs) {
+        resolveSources(anime, episode, audio, exclude, preferred, quality, allowEmbed, timeoutMs, concurrency)
+    }.getOrThrow()
+
+    private suspend fun resolveSources(
+        anime: Anime,
+        episode: Int,
+        audio: AudioPreference,
+        exclude: Set<String>,
+        preferred: String?,
+        quality: String?,
+        allowEmbed: Boolean,
+        timeoutMs: Long,
+        concurrency: Int
     ): EpisodeSources {
         val availablePreferred = preferred?.takeUnless { it in exclude }
         val automatic = availablePreferred == null
         var serverFailure: Throwable? = null
         if (availablePreferred?.startsWith(PROXY_PROVIDER_PREFIX) == true) {
-            val remote = sourceResult(SOURCE_PROXY_TIMEOUT) {
+            val remote = sourceResult(SourceLookupBudgets.SERVER_ATTEMPT_MS) {
                 sourceProxy.sources(
                     anime = anime,
                     episode = episode,
@@ -188,22 +190,21 @@ class AnimeRepository(
             val builtIn = ranked.filterNot { it.id == preferredSpec?.id }.map { spec ->
                 SourceAttempt(spec.name) { resolveForRequest(spec, anime, episode, audio, quality) }
             }
-            val remote = SourceAttempt("Source server") {
-                sourceResult(SOURCE_PROXY_TIMEOUT) {
-                    sourceProxy.sources(
-                        anime, episode, audio, quality,
-                        excludeProviderIds = exclude.filter { it.startsWith(PROXY_PROVIDER_PREFIX) }
-                            .map { it.removePrefix(PROXY_PROVIDER_PREFIX) }.toSet(),
-                        concurrency = 1
-                    )
-                }.getOrThrow()
+            val remote = SourceAttempt("Source server", timeoutMs = SourceLookupBudgets.SERVER_ATTEMPT_MS) {
+                sourceProxy.sources(
+                    anime, episode, audio, quality,
+                    excludeProviderIds = exclude.filter { it.startsWith(PROXY_PROVIDER_PREFIX) }
+                        .map { it.removePrefix(PROXY_PROVIDER_PREFIX) }.toSet(),
+                    concurrency = 1
+                )
             }
             firstSource(
                 if (automatic) listOf(remote) + builtIn else builtIn,
                 audio,
                 timeoutMs = timeoutMs,
+                concurrency = concurrency,
                 allowEmbed = allowEmbed,
-                staggerMs = if (automatic) 1_200L else 0L
+                staggerMs = if (automatic) SourceLookupBudgets.FALLBACK_STAGGER_MS else 0L
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -271,7 +272,7 @@ class AnimeRepository(
             val option = sourceProxy.options(audio).firstOrNull { it.id == id }
                 ?: SourceOption(id, sourceName(id), audio.label)
             val started = System.currentTimeMillis()
-            val result = sourceResult(SOURCE_PROXY_TIMEOUT) {
+            val result = sourceResult(SourceLookupBudgets.SERVER_ATTEMPT_MS) {
                 sourceProxy.sources(anime, episode, audio, providerId = id.removePrefix(PROXY_PROVIDER_PREFIX))
             }
             return SourceStatus(
@@ -341,7 +342,7 @@ class AnimeRepository(
         }
 
         return if (audio == AudioPreference.DUB) {
-            listOf(light, koto, crush, kaa, anv, zone, three)
+            listOf(light, koto, crush, kaa, anv, three)
         } else {
             listOf(zone, light, koto, crush, kaa, anv, three)
         }
@@ -416,5 +417,3 @@ private data class CachedEpisodes(val value: List<Episode>, val createdAt: Long)
 private const val ANIME_CACHE_NS = 900_000_000_000L
 private const val EPISODE_CACHE_NS = 300_000_000_000L
 private const val SOURCE_CACHE_NS = 120_000_000_000L
-private const val SOURCE_ATTEMPT_TIMEOUT = 12_000L
-private const val SOURCE_PROXY_TIMEOUT = 18_000L

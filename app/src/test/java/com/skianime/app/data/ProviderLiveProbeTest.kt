@@ -9,6 +9,8 @@ import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,6 +20,14 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
 class ProviderLiveProbeTest {
+    @Before
+    fun requireExplicitLiveProbeOptIn() {
+        assumeTrue(
+            "Live provider requests require SKIANIME_RUN_LIVE_PROBES=true; use the opt-in workflow",
+            System.getenv("SKIANIME_RUN_LIVE_PROBES") == "true"
+        )
+    }
+
     @Test
     fun resolvesBorutoEpisode92InBothAudioModes() = runBlocking {
         val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)

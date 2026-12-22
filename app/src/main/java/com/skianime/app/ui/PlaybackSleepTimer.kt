@@ -14,6 +14,11 @@ internal class PlaybackSleepTimer(private val now: () -> Long = SystemClock::ela
     var expired by mutableStateOf(false)
         private set
     val label: String get() = if (minutes == 0) "Off" else "$minutes min"
+    fun remainingLabel(nowMs: Long = now()): String {
+        if (deadline == 0L) return "Off"
+        val seconds = ((deadline - nowMs).coerceAtLeast(0) + 999) / 1000
+        return "%d:%02d remaining".format(seconds / 60, seconds % 60)
+    }
 
     fun cycle() {
         minutes = when (minutes) {

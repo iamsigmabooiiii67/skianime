@@ -96,7 +96,7 @@ class SourceProxyApi(
                     }
                 },
                 audio = audio,
-                timeoutMs = PROVIDER_TIMEOUT_MS,
+                timeoutMs = SourceLookupBudgets.SERVER_ATTEMPT_MS,
                 allowEmbed = false,
                 concurrency = concurrency
             )
@@ -226,7 +226,6 @@ class SourceProxyApi(
     private companion object {
         const val CATALOG_CACHE_NS = 60_000_000_000L
         const val MAX_ERROR_CODE_LENGTH = 64
-        const val PROVIDER_TIMEOUT_MS = 7_000L
     }
 }
 

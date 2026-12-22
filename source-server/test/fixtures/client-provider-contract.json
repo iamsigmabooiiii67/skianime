@@ -1,0 +1,12 @@
+{
+  "providers": [
+    {
+      "id": "anizone",
+      "name": "AniZone",
+      "audio": ["sub"],
+      "languages": ["all"],
+      "implemented": true
+    }
+  ],
+  "resolveDeadlineMs": 15000
+}

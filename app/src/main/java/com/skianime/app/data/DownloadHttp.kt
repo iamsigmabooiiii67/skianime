@@ -5,7 +5,7 @@ import java.io.IOException
 import java.io.OutputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -18,7 +18,7 @@ internal class DownloadHttp(
     relayUrl: String,
     private val relayToken: String
 ) {
-    private val relay = relayUrl.takeIf { it.isNotBlank() }?.toHttpUrl()
+    private val relay = relayUrl.toHttpUrlOrNull()
     private var bypassRelay = false
 
     fun originalUrl(url: String): String {
@@ -211,17 +211,12 @@ internal class DownloadHttp(
         consume: suspend (Response) -> T
     ): T {
         val request = Request.Builder().url(url)
-            .header("User-Agent", if (useRelay) SOURCE_PROXY_USER_AGENT else MEDIA_USER_AGENT)
             .header("Accept", "*/*")
-        if (referer.isNotBlank()) {
-            request.header("Referer", referer)
-            val page = referer.toHttpUrl()
-            request.header("Origin", "${page.scheme}://${page.host}")
-        }
-        if (useRelay && relayToken.isNotBlank()) request.header("Authorization", "Bearer $relayToken")
         range?.let { request.header("Range", if (it.length < 0) "bytes=${it.offset}-" else "bytes=${it.offset}-${it.offset + it.length - 1}") }
         ifRange?.let { request.header("If-Range", it) }
-        return client.newCall(request.build()).executeSource().use { response ->
+        val relayUrl = relay?.toString().orEmpty().takeIf { useRelay }.orEmpty()
+        val transport = client.withMediaRequestHeaders(referer, relayUrl, relayToken)
+        return transport.newCall(request.build()).executeSource().use { response ->
             if (response.code == 416) throw DownloadEntityChanged()
             if (!response.isSuccessful) throw IOException("Download HTTP ${response.code}")
             consume(response)
@@ -231,7 +226,5 @@ internal class DownloadHttp(
     private companion object {
         val CONTENT_RANGE = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
         const val MAX_TEXT_BYTES = 4L * 1024 * 1024
-        const val MEDIA_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36"
     }
 }

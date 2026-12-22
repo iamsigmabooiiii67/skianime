@@ -75,6 +75,21 @@ class PlayerPanelTest {
     }
 
     @Test
+    fun episodeSelectorOpensAtCurrentEpisodeAndSupportsRemoteSelection() {
+        var selected = 0
+        rule.setContent {
+            val input = LocalInputModeManager.current
+            LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
+            PlayerEpisodeSelector((1..500).toList(), 320, onDismiss = {}) { selected = it }
+        }
+        rule.onNodeWithText("Episode 320").assertIsDisplayed().assertIsSelected()
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        rule.onNodeWithText("Episode 320").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        rule.onNodeWithText("Episode 321").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        rule.runOnIdle { assertEquals(321, selected) }
+    }
+
+    @Test
     fun settingsHaveReadableValuesAndCloseFromTheHeader() {
         var closed = false
         rule.setContent {

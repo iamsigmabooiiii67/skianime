@@ -95,6 +95,7 @@ class SkianimeApp : Application(), ImageLoaderFactory {
 class AppContainer(private val context: Context) {
     val diagnostics = (context.applicationContext as SkianimeApp).diagnostics
     val settings = SettingsStore(context)
+    val playerTitlePreferences = com.skianime.app.data.PlayerTitlePreferencesStore(context)
     val watch = WatchStore(context)
     val library = com.skianime.app.data.LocalLibraryStore(context)
     val downloads = DownloadStore(context)

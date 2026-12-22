@@ -1,0 +1,48 @@
+name: Provider live probes (opt-in)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_live_requests:
+        description: Allow this run to contact third-party anime and media providers
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provider-live-probes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_live_requests == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Install Android platform
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+      - name: Run only explicitly enabled live provider probes
+        env:
+          SKIANIME_RUN_LIVE_PROBES: 'true'
+        run: ./gradlew :app:testReleaseUnitTest --tests com.skianime.app.data.ProviderLiveProbeTest --rerun-tasks --no-daemon --stacktrace
+      - name: Upload live probe reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: provider-live-probe-reports
+          path: |
+            app/build/reports/tests/testReleaseUnitTest/
+            app/build/test-results/testReleaseUnitTest/
+          if-no-files-found: ignore

@@ -110,7 +110,9 @@ export function createApp({
   fetchImpl = fetch,
   logger = console,
   resolverOptions = {},
+  relayOptions = {},
 } = {}) {
+  const { resolveDns = true, timers = { setTimeout, clearTimeout } } = relayOptions;
   const providerHosts = new Set([...providers.values()]
     .filter((provider) => provider.implemented !== false)
     .flatMap((provider) => [...provider.siteHosts]));
@@ -227,7 +229,9 @@ export function createApp({
       const abort = new AbortController();
       const startedAt = Date.now();
       let outcome = "OK";
-      const headerTimer = setTimeout(() => abort.abort(), 20_000);
+      const headerTimer = timers.setTimeout(() => {
+        abort.abort(new AppError("TIMEOUT", "The media provider timed out", 504, true));
+      }, 20_000);
       const abortOnClose = () => {
         if (!response.writableEnded) abort.abort();
       };
@@ -243,8 +247,9 @@ export function createApp({
           providers,
           signal: abort.signal,
           fetchImpl,
+          resolveDns,
         });
-        clearTimeout(headerTimer);
+        timers.clearTimeout(headerTimer);
         const declaredSize = Number(resource.response.headers.get("content-length"));
         if (!resource.isPlaylist && Number.isFinite(declaredSize) && declaredSize > runtimeConfig.maxMediaBytes) {
           await resource.response.body?.cancel?.().catch(() => {});
@@ -253,9 +258,9 @@ export function createApp({
         response.statusCode = resource.response.status;
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("X-Request-ID", requestId);
-        if (resource.isPlaylist && resource.body) {
+        if (resource.isPlaylist) {
           response.setHeader("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
-          response.setHeader("Content-Length", resource.body.length);
+          if (resource.body) response.setHeader("Content-Length", resource.body.length);
           response.setHeader("Cache-Control", "no-store");
           if (request.method === "HEAD") response.end();
           else response.end(resource.body);
@@ -265,7 +270,12 @@ export function createApp({
           else if (resource.response.body) {
             let streamedBytes = 0;
             let limit;
-            let idleTimer = setTimeout(() => limit?.destroy(new Error("upstream stream stalled")), 30_000);
+            const onIdle = () => {
+              const error = new AppError("TIMEOUT", "The media stream stalled", 504, true);
+              abort.abort(error);
+              limit.destroy(error);
+            };
+            let idleTimer = timers.setTimeout(onIdle, 30_000);
             limit = new Transform({
               transform(chunk, encoding, callback) {
                 streamedBytes += chunk.length;
@@ -273,26 +283,28 @@ export function createApp({
                   callback(new Error("media body limit exceeded"));
                   return;
                 }
-                clearTimeout(idleTimer);
-                idleTimer = setTimeout(() => limit.destroy(new Error("upstream stream stalled")), 30_000);
+                timers.clearTimeout(idleTimer);
+                idleTimer = timers.setTimeout(onIdle, 30_000);
                 callback(null, chunk);
               },
             });
-            limit.on("close", () => clearTimeout(idleTimer));
+            limit.on("close", () => timers.clearTimeout(idleTimer));
             await pipeline(Readable.fromWeb(resource.response.body), limit, response);
           }
           else response.end();
         }
       } catch (error) {
-        outcome = error?.code || "UPSTREAM_ERROR";
-        if (!response.headersSent) {
-          const safe = errorResponse(error);
+        const failure = abort.signal.aborted ? abort.signal.reason : error;
+        abort.abort(failure);
+        outcome = failure?.code || "UPSTREAM_ERROR";
+        if (!response.headersSent && !response.destroyed) {
+          const safe = errorResponse(failure);
           sendJson(response, safe.status, safe.body, requestId);
         } else {
           response.destroy();
         }
       } finally {
-        clearTimeout(headerTimer);
+        timers.clearTimeout(headerTimer);
         response.off("close", abortOnClose);
         const providerId = (() => {
           try {

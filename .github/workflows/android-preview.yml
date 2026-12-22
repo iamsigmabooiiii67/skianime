@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  SKIANIME_RUN_LIVE_PROBES: 'false'
+
 concurrency:
   group: android-preview-${{ github.ref }}
   cancel-in-progress: true
@@ -33,6 +36,12 @@ jobs:
         working-directory: source-server
         run: npm test
 
+      - name: Test Cloudflare relay with local fixtures
+        run: node --experimental-strip-types --test cloudflare-proxy/test/*.test.mjs
+
+      - name: Test performance gate with synthetic reports
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -45,8 +54,8 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Run regression tests
-        run: ./gradlew :app:testReleaseUnitTest --no-daemon --stacktrace
+      - name: Run deterministic Android tests and lint
+        run: ./gradlew :app:testReleaseUnitTest :app:lintRelease --no-daemon --stacktrace
 
       - name: Upload test reports
         if: always()
@@ -56,6 +65,7 @@ jobs:
           path: |
             app/build/reports/tests/testReleaseUnitTest/
             app/build/test-results/testReleaseUnitTest/
+            app/build/reports/lint-results-release.*
           if-no-files-found: ignore
 
       - name: Enable emulator acceleration

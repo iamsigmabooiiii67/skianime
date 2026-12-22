@@ -163,14 +163,15 @@ class SourceProxyApiTest {
         for (audio in AudioPreference.entries) {
             val url = "https://media.example/${audio.name.lowercase()}-2.m3u8"
             server.enqueue(
-                MockResponse().setBody(streamResponse(audio = audio.name.lowercase(), url = url))
+                MockResponse().setBody(streamResponse(audio = audio.name.lowercase(), url = url, providerId = "anilight"))
             )
 
-            val source = api.sources(anime, 2, audio, providerId = "anizone")
+            val source = api.sources(anime, 2, audio, providerId = "anilight")
 
             val request = server.takeRequest(1, TimeUnit.SECONDS)!!
             val payload = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
             assertEquals("2", payload.getValue("episode").jsonPrimitive.content)
+            assertEquals("anilight", payload.getValue("providerId").jsonPrimitive.content)
             assertEquals(audio.name.lowercase(), payload.getValue("audio").jsonPrimitive.content)
             assertEquals(url, source.url)
             assertEquals(audio, source.audio)
@@ -338,9 +339,10 @@ class SourceProxyApiTest {
     private fun streamResponse(
         audio: String = "sub",
         kind: String = "hls",
-        url: String = "https://media.example/video.m3u8?signature=a%2Bb&expires=123"
+        url: String = "https://media.example/video.m3u8?signature=a%2Bb&expires=123",
+        providerId: String = "anizone"
     ): String = """{
-        "provider":{"id":"anizone","name":"AniZone"},
+        "provider":{"id":"$providerId","name":"${if (providerId == "anilight") "AniLight" else "AniZone"}"},
         "stream":{
             "url":"$url",
             "pageUrl":"https://provider.example/watch/1",

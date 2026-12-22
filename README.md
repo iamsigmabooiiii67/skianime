@@ -16,6 +16,10 @@ Browse the current season from AniList, search for a title, read the details, th
 
 Skianime plays an existing download when the show, episode and audio match. For online playback and downloads it asks `https://api.banime.top` for a stream. Built-in providers join a slow lookup after 1.2 seconds. The app checks direct and relayed playback and uses the first working route.
 
+## Current development status
+
+The latest release in this checkout is v0.9.27. The v0.9.28 player work is uncommitted and under stabilization. Its implementation checklist, full code assessment, regression requirements and remaining release gates are in [plan.md](plan.md#current-priority-assessment-and-stabilization). Feature implementation does not mean the candidate has passed Android compilation or device testing.
+
 ## Features
 
 - Seasonal charts from AniList, sorted by popularity
@@ -31,8 +35,8 @@ Skianime plays an existing download when the show, episode and audio match. For 
 - Rounded player controls, animated transitions, a slim timeline and a landscape settings panel
 - Built-in media relay for playlists, segments, and byte-range requests, with direct fallback
 - Video quality selection when a stream provides multiple resolutions
-- Double-tap five-second seeking and right-side press-and-hold 2x playback
-- TV remote seeking in ten-second steps, play/pause, and focusable skip, subtitle and Settings controls
+- Configurable touch gestures, seek intervals and right-side press-and-hold 2x playback in the v0.9.28 candidate
+- TV remote seeking, play/pause, and focusable skip, subtitle and Settings controls
 - Hardsub/Softsub labels and selection of embedded or external subtitle tracks
 - Intro and outro ranges drawn on the playback timeline when AniSkip timings are available
 - Sub and dub switching from the player or Settings
@@ -60,11 +64,15 @@ Skianime plays an existing download when the show, episode and audio match. For 
 
 Requirements: JDK 17 or newer, Android SDK 36. The app runs on Android 7.1 (API 25) and up, and targets API 36. The build ships 32-bit (`armeabi-v7a`, `x86`) and 64-bit (`arm64-v8a`, `x86_64`) native libraries.
 
-Release APKs are built and verified in GitHub Actions. The preview workflow on `player-ui-refresh` uploads the `skianime-universal-release` artifact and does not publish a release. Run the backend tests with:
+Android builds and tests run exclusively in GitHub Actions. The preview workflow on `player-ui-refresh` uploads the `skianime-universal-release` artifact and does not publish a release. Run deterministic backend tests locally with:
 
 ```bash
 npm --prefix source-server test
+node --experimental-strip-types --test cloudflare-proxy/test/*.test.mjs
+python3 -m unittest discover -s scripts -p 'test_*.py' -v
 ```
+
+Use Node 22 for the relay suites. Live provider probes are excluded from standard regression runs. The separate manual `Provider live probes (opt-in)` workflow requires confirmation before contacting provider sites.
 
 The SDK path is read from `local.properties` (not committed):
 
@@ -75,6 +83,8 @@ sdk.dir=/path/to/Android/Sdk
 Builds use the committed key at `keystore/skianime.jks` so APKs from different CI runs share a signature and can update each other. The key is public and only meant to keep hobby builds installable; it is not a secret. Moving to a private signing key would require existing installs to uninstall once and reinstall, so that change needs an explicit migration release.
 
 GitHub Actions builds the signed release APK and uploads it as the `skianime-universal-release` artifact. Published APKs are attached to GitHub releases for the in-app updater after release approval.
+
+Tag pushes build artifacts without publishing. To publish an approved candidate, manually dispatch the release workflow on its existing version tag, enable `publish_release`, repeat the tag in `confirm_tag` and provide an HTTPS link to phone/TV results for that commit. The `release` environment must have required reviewers and self-review prevention configured in GitHub Settings. Reviewers must verify the device evidence and artifact identity; the workflow cannot establish that hardware checks occurred.
 
 ## Accounts
 
@@ -105,19 +115,19 @@ The app sends anime metadata, episode number, audio, quality and excluded provid
 
 The source picker caches `GET /api/v1/providers` for one minute. It lists the server's verified choices for the requested audio and lets you pin a provider. With a managed API token, automatic lookup sends one request with `providerId` set to `null`. The server tries up to two providers at a time, gives each seven seconds and stops after 15 seconds. It cancels the other lookup when it finds playable media. Repeated failures lower a provider's priority for that audio mode for one minute.
 
-The [deployment guide](source-server/docs/deployment.md) covers bearer authentication, provider probes and Android managed configuration. The checked-in registry passed live media checks for AniZone Sub and AniLight Sub and Dub. Each deployment must check coverage on its own host. AnimeOnsen has fixture tests and needs credentials and live checks before registration. AniHQ is disabled. The 123Anime adapter has exact-episode tests, but its hostname failed the latest live checks.
+The [deployment guide](source-server/docs/deployment.md) covers bearer authentication, provider probes and Android managed configuration. The checked-in registry, last checked on 2026-12-14, enables AniZone Sub and AniLight Sub and Dub. That is historical verification, not a current availability claim. Each deployment must check coverage on its own host. AnimeOnsen has fixture tests and needs credentials and live checks before registration. AniHQ is disabled. The 123Anime adapter has exact-episode tests, but its hostname failed those staging checks.
 
 On-device lookups rank sources by resolution time and playback history separately for Sub and Dub. Manual selection takes priority. Android TV skips browser-only sources. The app rejects explicit audio mismatches on all devices.
 
 123Anime episode IDs come from the matching episode's `data-base` and `data-id` in `/ajax/film/sv`. Guessing a path such as `<slug>/1/2` returns episode 1 even when episode 2 was requested. A missing episode or failed episode list makes the provider fail so another source can be tried.
 
-Streams play through ExoPlayer. Direct media gets a 250 ms head start before a relay probe, and the first validated response chooses the route. The app remembers that choice for three minutes and tries the alternate route after a playback failure. Relay URLs use `/api/proxy?url=<encoded stream.url>&referer=<encoded stream.pageUrl>`, preserving signed query parameters. Subtitles follow the chosen route. For native fallback sources, `EmbedResolver` can extract direct HLS or MP4 from player pages; unresolved browser pages can use an in-app WebView on non-TV devices.
+Streams play through ExoPlayer. Direct media gets a 250 ms head start before a relay probe, and the first validated response chooses the route. The app remembers that choice for three minutes and tries the alternate route after a playback failure. Relay URLs use `/api/proxy?url=<encoded stream.url>&referer=<encoded stream.pageUrl>`, preserving signed query parameters. Subtitles follow the chosen route. Provider implementations can return browser-only playback for an in-app WebView on non-TV devices. The retained `AniHqProvider` and `EmbedResolver` are not part of the active repository provider list.
 
 The shared disk cache defaults to 256 MB. Settings > Playback storage can turn it off, choose 128, 256 or 512 MB, or clear it. Resizing and clearing wait until playback closes. Repeated buffering lowers automatic adaptive quality to 480p/1.2 Mbps; automatic AniLight MP4 playback reloads at 480p and retains the playback position. Manual quality choices remain available.
 
 On TV, the player takes remote focus when it opens. Left/Right seek ten seconds while the video or timeline has focus, and OK toggles play/pause. Up/Down move between the timeline and buttons. The remote's rewind/fast-forward keys also seek, and Menu opens playback options. The skip button is available during an opening or ending; the remote's Next key also skips an active segment. Intro ranges are cyan and outro ranges are purple, independent of automatic skipping.
 
-The Sub badge identifies Hardsub or Softsub using provider metadata and the stream's caption tracks. Embedded captions are selectable in the subtitle menu. Before a stream's tracks have loaded, an unknown type stays unreported. A Sub stream with no separate caption track after discovery is labelled Hardsub.
+The Sub badge identifies Hardsub or Softsub using provider metadata and the stream's caption tracks. Embedded captions are selectable in the subtitle menu. Unknown subtitle types stay unknown after discovery; missing separate caption tracks do not establish that a stream is hardsubbed.
 
 The download folder chooser on TV includes an app folder and an option to browse through the system picker. Devices without a working picker can save to the app folder. Its files remain available for offline playback and can be removed from Downloads; uninstalling Skianime removes that folder.
 
@@ -127,9 +137,13 @@ If a stream returns a player error, reports no video track, or stalls, the app t
 
 The subtitle menu applies size, background, timing offset and saved language/off preferences to online and downloaded episodes. Returning from playback restores the selected episode and list position on TV.
 
+The v0.9.28 candidate preloads during the final 20 seconds (or final fifth of short media). Episode switching can reuse that resolved source for up to 30 seconds, with matching audio, quality and route settings. It checks the route again before switching; stale or unavailable sources trigger fresh resolution.
+
 Streams come from third-party sites. If their markup changes, episode resolution breaks until the provider is updated.
 
 The source server in this branch requires a bearer token and `User-Agent: ski-animeapp/1.1` for source lookup, pairing and `https://api.banime.top/api/proxy`. Supply `source_api_token` through Android managed configuration. Direct media requests omit this token. Until the production migration, devices without managed configuration use the existing public service with individual provider requests and the legacy pairing protocol. Provision clients before replacing that service.
+
+The deployment state has not been rechecked in the stabilization pass. Unprovisioned clients cannot use the authenticated server in this checkout. Verify client provisioning and staging compatibility before changing production; keep authentication enabled.
 
 ## Downloads
 
@@ -138,6 +152,12 @@ Choose episodes or an episode range from the detail screen, then select the fold
 Pause and Cancel keep partial files. Resume or Retry continues from verified checkpoints. An interrupted MP4 resumes only when its byte ranges and resource identity match. HLS downloads checkpoint their media resources and write local playlists after those resources complete. Keep access to the selected folder so the app can resume and play the download.
 
 Bulk cleanup covers failed and cancelled entries in the current filter. To delete completed episodes in bulk, open Completed. Review the episode names and sizes before confirming. Offline autoplay keeps the same audio and prefers the current quality. The sleep timer keeps its original deadline across episodes.
+
+Running download counters update immediately on screen and are persisted at most every five seconds while they change. Pause, completion and other lifecycle/metadata changes flush immediately. Download checkpoints keep their existing resume behavior and storage format.
+
+## Watch-data backups
+
+Settings exports the existing version-1 JSON format. Import accepts UTF-8 files up to 2 MiB and validates the complete backup before changing saved data. Unsupported versions, invalid IDs/progress and duplicate entries are rejected. Continue Watching is limited to 24 entries. Imported keys replace their matching saved values; keys absent from the backup are preserved. Account credentials are not included.
 
 ## Notifications
 
@@ -153,7 +173,7 @@ app/src/main/java/com/skianime/app/
     AniListApi.kt        GraphQL queries, list mutations, viewer check, airing list
     MalApi.kt            MAL list updates and viewer check
     AniZoneProvider.kt   title match, episode scrape, HLS extraction
-    AniHqProvider.kt     WordPress search, episode list, sub/dub embeds
+    AniHqProvider.kt     retained, inactive provider implementation
     AniLightProvider.kt  AniList id match, signed MP4 sources and VTT tracks
     AnikotoProvider.kt   AJAX episode/server walk, MegaPlay decryption
     OneTwoThreeAnimeProvider.kt  embed page and HLS resolution
@@ -161,7 +181,8 @@ app/src/main/java/com/skianime/app/
     SourceProxyApi.kt    server provider catalog and episode resolution
     MediaRelay.kt        relay URL encoding and original media URL recovery
     UpdateChecker.kt     GitHub release check, APK download, install intent
-    SettingsStore.kt     token and notification storage
+    SettingsStore.kt     app preferences and managed source configuration
+    AccountStore.kt      encrypted account sessions and sign-in state
     LocalLibraryStore.kt local favorites and list status
     EpisodeNotifier.kt   new episode checks and notifications
   ui/
@@ -177,6 +198,8 @@ app/src/main/java/com/skianime/app/
 ```
 
 ## Roadmap
+
+The current stabilization work and preserved v1.0 product roadmap are in [plan.md](plan.md). Release records and physical-device evidence are in [TASKS.md](TASKS.md); old specifications retain historical results.
 
 - [x] Android project and Material 3 shell
 - [x] AniList browsing and search

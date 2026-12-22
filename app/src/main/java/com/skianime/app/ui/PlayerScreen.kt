@@ -5,17 +5,17 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.SystemClock
-import android.view.GestureDetector
-import android.view.LayoutInflater
-import android.view.MotionEvent
 import android.view.View
+import android.provider.Settings
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -53,13 +53,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -71,18 +75,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -93,16 +99,20 @@ import com.skianime.app.MainActivity
 import com.skianime.app.R
 import com.skianime.app.data.Anime
 import com.skianime.app.data.AudioPreference
+import com.skianime.app.data.PlayerTitlePreferences
+import com.skianime.app.data.PlayerGestureSettings
+import com.skianime.app.data.preloadNextMedia
 import com.skianime.app.data.playableDownload
 import com.skianime.app.data.EpisodeSources
 import com.skianime.app.data.PlaybackKind
 import com.skianime.app.data.ProbeState
-import com.skianime.app.data.SOURCE_PROXY_USER_AGENT
 import com.skianime.app.data.SkipInterval
 import com.skianime.app.data.SourceStatus
+import com.skianime.app.data.SourceLookupBudgets
 import com.skianime.app.data.Subtitle
 import com.skianime.app.data.SubtitleType
 import com.skianime.app.data.mediaRelayUrl
+import com.skianime.app.data.mediaHttpDataSourceFactory
 import com.skianime.app.data.preferredSubtitle
 import com.skianime.app.isTelevision
 import kotlinx.coroutines.CancellationException
@@ -112,7 +122,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val PLAYBACK_SPEEDS = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 private const val WATCH_SYNC_COMPLETION_FRACTION = 0.9
@@ -121,19 +134,37 @@ private const val WATCH_SYNC_COMPLETION_FRACTION = 0.9
 @Composable
 internal fun PlayerScreen(
     container: AppContainer,
+    handoff: EpisodeHandoff,
     sleepTimer: PlaybackSleepTimer,
     animeId: Int,
     episode: Int,
     onBack: () -> Unit,
-    onNextEpisode: (Int) -> Unit = {}
-) {
+    onNextEpisode: (Int, String?) -> Unit = { _, _ -> }
+): Unit = key(animeId, episode) {
     val context = LocalContext.current
     val isTv = remember(context) { context.isTelevision() }
-    var anime by remember { mutableStateOf<Anime?>(null) }
-    var sources by remember { mutableStateOf<EpisodeSources?>(null) }
-    var playbackPositionMs by remember(animeId, episode) {
-        mutableStateOf(container.watch.resumePosition(animeId, episode))
+    val activity = context.findActivity() as? MainActivity
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val navigateToEpisode by rememberUpdatedState(onNextEpisode)
+    val defaultPlaybackSpeed by container.settings.playbackSpeed.collectAsStateWithLifecycle()
+    var titlePreferences by remember(animeId, defaultPlaybackSpeed) {
+        mutableStateOf(container.playerTitlePreferences.get(animeId, defaultPlaybackSpeed))
     }
+    val audioPreference by container.settings.audioPreference.collectAsStateWithLifecycle()
+    val relayUrl by container.settings.playbackRelayUrl.collectAsStateWithLifecycle()
+    val relayToken by container.settings.playbackRelayToken.collectAsStateWithLifecycle()
+    var animeAttempt by remember { mutableIntStateOf(0) }
+    var anime by remember { mutableStateOf<Anime?>(null) }
+    var episodeNumbers by remember(animeId) { mutableStateOf(listOf(episode)) }
+    val resume = remember(animeId, episode) {
+        container.watch.progress(animeId)?.takeIf { it.episode == episode }
+    }
+    var playbackPositionMs by remember { mutableStateOf(resume?.positionMs?.coerceAtLeast(0) ?: 0L) }
+    var playbackDurationMs by remember { mutableStateOf(resume?.durationMs ?: 0L) }
+    var pendingEpisode by remember { mutableStateOf<Int?>(null) }
+    var leaving by remember { mutableStateOf(false) }
+    val switchingEpisode = pendingEpisode != null
+    var episodeSwitchError by remember { mutableStateOf<String?>(null) }
     var subtitles by remember { mutableStateOf<List<Subtitle>>(emptyList()) }
     var selectedSubtitle by remember { mutableStateOf<Subtitle?>(null) }
     var subtitleTracksKnown by remember(animeId, episode) { mutableStateOf(false) }
@@ -144,41 +175,112 @@ internal fun PlayerScreen(
     var skipIntervals by remember(animeId, episode) { mutableStateOf<List<SkipInterval>>(emptyList()) }
     var ended by remember { mutableStateOf(false) }
     var restartToken by remember { mutableIntStateOf(0) }
-    var speedIndex by remember(animeId, episode) {
-        mutableIntStateOf(nearestSpeedIndex(container.settings.playbackSpeed.value))
-    }
+    val speedIndex = nearestSpeedIndex(titlePreferences.speed)
+    val resizeMode = titlePreferences.resizeMode
+    val audioOffsetMs = titlePreferences.audioOffsetMs
     var screenLocked by remember(animeId, episode) { mutableStateOf(false) }
+    val unlockFocus = remember(animeId, episode) { FocusRequester() }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showControlsMenu by remember { mutableStateOf(false) }
+    var showEpisodeSheet by remember { mutableStateOf(false) }
+    var showPlaybackStats by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var videoQualities by remember { mutableStateOf<List<VideoQualityOption>>(emptyList()) }
-    var selectedVideoQualityId by remember(animeId, episode) { mutableStateOf<String?>(null) }
+    val selectedVideoQualityId = videoQualities.firstOrNull { it.height == titlePreferences.qualityHeight }?.id
     var showQualitySheet by remember { mutableStateOf(false) }
-    var preferredProvider by remember(animeId, episode) { mutableStateOf<String?>(null) }
+    var showResizeModeSheet by remember { mutableStateOf(false) }
+    var showAudioSyncSheet by remember { mutableStateOf(false) }
+    var preferredProvider by remember(audioPreference) { mutableStateOf<String?>(null) }
     var showSourceSheet by remember { mutableStateOf(false) }
+    var sleepTimerTick by remember { mutableIntStateOf(0) }
     var sourceStatuses by remember(animeId, episode) {
         mutableStateOf<List<SourceStatus>>(emptyList())
     }
-    val audioPreference by container.settings.audioPreference.collectAsStateWithLifecycle()
     val subtitlePreferences by container.settings.subtitles.collectAsStateWithLifecycle()
     val autoSkipOpenings by container.settings.autoSkipOpenings.collectAsStateWithLifecycle()
     val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
     val autoplayNextEpisode by container.settings.autoplayNextEpisode.collectAsStateWithLifecycle()
-    val relayUrl by container.settings.playbackRelayUrl.collectAsStateWithLifecycle()
-    val relayToken by container.settings.playbackRelayToken.collectAsStateWithLifecycle()
-    var relayBypassed by remember(animeId, episode, audioPreference) { mutableStateOf(false) }
-    var routeRetried by remember(animeId, episode, audioPreference) { mutableStateOf(false) }
+    val autoplayCountdown by container.settings.autoplayCountdownSeconds.collectAsStateWithLifecycle()
+    val stopAtEpisodeEnd by container.settings.stopAtEpisodeEnd.collectAsStateWithLifecycle()
+    val seekInterval by container.settings.seekIntervalSeconds.collectAsStateWithLifecycle()
+    val playerGestures by container.settings.playerGestures.collectAsStateWithLifecycle()
+    val sleepTimerRemaining = remember(sleepTimerTick, sleepTimer.deadline) { sleepTimer.remainingLabel() }
+    var relayBypassed by remember(animeId, episode, audioPreference, relayUrl, relayToken) {
+        mutableStateOf(false)
+    }
+    var routeRetried by remember(animeId, episode, audioPreference, relayUrl, relayToken) {
+        mutableStateOf(false)
+    }
     var loadAttempt by remember(animeId, episode, audioPreference) { mutableIntStateOf(0) }
-    var streamQuality by remember(animeId, episode, audioPreference) { mutableStateOf<String?>(null) }
+    val constrained = isTv || !android.os.Process.is64Bit()
+    val preferredHeight = titlePreferences.qualityHeight
+    val preferredQuality = if (constrained) {
+        "${minOf(preferredHeight ?: 720, 720)}p"
+    } else {
+        preferredHeight?.let { "${it}p" }
+    }
+    var streamQuality by remember(audioPreference) { mutableStateOf(preferredQuality) }
+    val prefetchedEpisode = remember(animeId, audioPreference, streamQuality, relayUrl, relayToken) {
+        EpisodeHandoff()
+    }
+    var sources by remember(animeId, episode, audioPreference) {
+        mutableStateOf<EpisodeSources?>(null)
+    }
     var failedProviders by remember(animeId, episode, audioPreference) {
         mutableStateOf(emptySet<String>())
     }
 
-    PlayerWindowEffects()
+    fun previousEpisodeNumber(): Int? = episodeNumbers.lastOrNull { it < episode }
+        ?: episode.takeIf { it > 1 }?.minus(1)
 
-    fun nextEpisodeNumber(): Int? = anime?.episodes?.takeIf { episode < it }?.let { episode + 1 }
+    fun nextEpisodeNumber(): Int? = episodeNumbers.firstOrNull { it > episode }
+        ?: anime?.episodes?.takeIf { episode < it }?.let { episode + 1 }
 
-    LaunchedEffect(animeId) {
+    fun updateTitlePreferences(persistSpeed: Boolean = false, update: (PlayerTitlePreferences) -> PlayerTitlePreferences) {
+        titlePreferences = container.playerTitlePreferences.update(animeId, defaultPlaybackSpeed, persistSpeed, update)
+    }
+
+    fun leavePlayer() {
+        if (!ended) {
+            anime?.let { media ->
+                container.watch.saveProgress(media, episode, playbackPositionMs, playbackDurationMs)
+            }
+        }
+        leaving = true
+        handoff.clear()
+        prefetchedEpisode.clear()
+        onBack()
+    }
+
+    fun openEpisode(target: Int) {
+        if (switchingEpisode || leaving) return
+        val media = anime ?: return
+        pendingEpisode = target
+        episodeSwitchError = null
+        if (!ended) container.watch.saveProgress(media, episode, playbackPositionMs, playbackDurationMs)
+    }
+
+    BackHandler(enabled = screenLocked) { screenLocked = false }
+    BackHandler(enabled = !screenLocked) { leavePlayer() }
+    LaunchedEffect(screenLocked) {
+        if (screenLocked && isTv) unlockFocus.requestFocus()
+    }
+
+    DisposableEffect(lifecycle, activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && activity?.isInPictureInPictureMode != true) {
+                anime?.let { media ->
+                    if (!ended && !leaving) {
+                        container.watch.saveProgress(media, episode, playbackPositionMs, playbackDurationMs)
+                    }
+                }
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(animeId, animeAttempt) {
         anime = null
         loading = true
         error = null
@@ -190,6 +292,92 @@ internal fun PlayerScreen(
             error = failure.message ?: "Could not load anime"
             loading = false
         }
+    }
+
+    LaunchedEffect(pendingEpisode, anime, audioPreference, relayUrl, relayToken, streamQuality) {
+        val target = pendingEpisode ?: return@LaunchedEffect
+        val media = anime ?: return@LaunchedEffect
+        try {
+            val offlineDownload = container.downloads.entries.value
+                .playableDownload(media.id, target, audioPreference)
+                ?.takeIf { download ->
+                    download.source?.let { isOfflineEpisodeAvailable(context, it) } == true
+                }
+            if (offlineDownload != null) {
+                if (leaving) return@LaunchedEffect
+                leaving = true
+                handoff.clear()
+                prefetchedEpisode.clear()
+                navigateToEpisode(target, offlineDownload.id)
+                return@LaunchedEffect
+            }
+            val cached = prefetchedEpisode.take(animeId, target, audioPreference, streamQuality, relayUrl, relayToken)
+            val cachedRoute = cached?.let {
+                withTimeoutOrNull(7_000L) {
+                    container.mediaRoutes.invalidate(it.sources)
+                    container.mediaRoutes.checkAvailable(it.sources, relayUrl, relayToken)
+                }
+            }
+            if (cached != null && cachedRoute != null) {
+                if (leaving) return@LaunchedEffect
+                leaving = true
+                handoff.prepare(cached.copy(relayBypassed = !cachedRoute), streamQuality, relayUrl, relayToken)
+                navigateToEpisode(target, null)
+                return@LaunchedEffect
+            }
+            val resolved = container.repo.sources(
+                anime = media,
+                episode = target,
+                audio = audioPreference,
+                exclude = emptySet(),
+                quality = streamQuality,
+                allowEmbed = !isTv,
+                timeoutMs = SourceLookupBudgets.nativeAttemptMs(isTv),
+                concurrency = SourceLookupBudgets.concurrency(isTv)
+            )
+            val resolvedAt = SystemClock.elapsedRealtime()
+            if (resolved.kind == PlaybackKind.EMBED && isTv) error("Episode $target has no direct TV stream")
+            val useRelay = if (resolved.kind == PlaybackKind.EMBED) false else {
+                withTimeoutOrNull(7_000L) {
+                    container.mediaRoutes.invalidate(resolved)
+                    container.mediaRoutes.checkAvailable(resolved, relayUrl, relayToken)
+                } ?: error("Episode $target is unavailable. Try again in a moment.")
+            }
+            if (leaving) return@LaunchedEffect
+            leaving = true
+            handoff.prepare(
+                PreparedEpisode(animeId, target, audioPreference, resolved, !useRelay),
+                streamQuality, relayUrl, relayToken, resolvedAt
+            )
+            navigateToEpisode(target, null)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            leaving = false
+            handoff.clear()
+            episodeSwitchError = failure.message ?: "Could not resolve episode $target"
+            pendingEpisode = null
+        }
+    }
+
+    LaunchedEffect(sleepTimer.deadline) {
+        val deadline = sleepTimer.deadline
+        while (deadline > 0 && sleepTimer.deadline == deadline) {
+            delay(1_000)
+            sleepTimerTick++
+        }
+    }
+
+    LaunchedEffect(anime?.id) {
+        val media = anime ?: return@LaunchedEffect
+        val fetched = try {
+            container.repo.episodes(media).map { it.number }.distinct().sorted()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
+        episodeNumbers = fetched.ifEmpty { (1..(media.episodes ?: episode).coerceAtLeast(episode)).toList() }
     }
 
     LaunchedEffect(anime?.idMal, episode) {
@@ -204,8 +392,65 @@ internal fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(anime, episode, audioPreference, loadAttempt, preferredProvider, streamQuality) {
+    LaunchedEffect(anime?.id, episode, nextEpisodeNumber(), audioPreference, relayUrl, relayToken, streamQuality,
+        pendingEpisode, restartToken) {
         val media = anime ?: return@LaunchedEffect
+        val next = nextEpisodeNumber() ?: return@LaunchedEffect
+        if (pendingEpisode != null) return@LaunchedEffect
+        while (!shouldPreloadNextEpisode(playbackPositionMs, playbackDurationMs)) {
+            if (ended || leaving) return@LaunchedEffect
+            delay(1_000)
+        }
+        prefetchedEpisode.clear()
+        withTimeoutOrNull(45_000L) {
+            try {
+                val nextSource = container.repo.sources(
+                    anime = media,
+                    episode = next,
+                    audio = audioPreference,
+                    quality = streamQuality,
+                    allowEmbed = false,
+                    timeoutMs = SourceLookupBudgets.nativeAttemptMs(isTv),
+                    concurrency = SourceLookupBudgets.concurrency(isTv)
+                )
+                val resolvedAt = SystemClock.elapsedRealtime()
+                if (nextSource.kind != PlaybackKind.EMBED) {
+                    val useRelay = container.mediaRoutes.useRelay(nextSource, relayUrl, relayToken)
+                    val loaded = preloadNextMedia(
+                        context,
+                        container.playbackCache,
+                        nextSource,
+                        relayUrl.takeIf { useRelay }.orEmpty(),
+                        relayToken.takeIf { useRelay }.orEmpty()
+                    )
+                    if (loaded) prefetchedEpisode.prepare(
+                        PreparedEpisode(animeId, next, audioPreference, nextSource, !useRelay),
+                        streamQuality, relayUrl, relayToken, resolvedAt
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                prefetchedEpisode.clear()
+            }
+        }
+    }
+
+    LaunchedEffect(anime, episode, audioPreference, loadAttempt, preferredProvider, streamQuality, handoff) {
+        val media = anime ?: return@LaunchedEffect
+        sources = null
+        handoff.take(animeId, episode, audioPreference, streamQuality, relayUrl, relayToken)?.let { prepared ->
+            relayBypassed = prepared.relayBypassed
+            routeRetried = false
+            failedProviders = emptySet()
+            sources = prepared.sources
+            subtitleTracksKnown = false
+            subtitleSelectionMade = false
+            subtitles = prepared.sources.subtitles
+            selectedSubtitle = preferredSubtitle(prepared.sources.subtitles, container.settings.subtitles.value)
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         error = null
         ended = false
@@ -217,9 +462,10 @@ internal fun PlayerScreen(
                 audio = audioPreference,
                 exclude = failedProviders,
                 preferred = preferredProvider,
-                quality = streamQuality ?: if (isTv || !android.os.Process.is64Bit()) "720p" else null,
+                quality = streamQuality,
                 allowEmbed = !isTv,
-                timeoutMs = if (isTv) 7_000L else 12_000L
+                timeoutMs = SourceLookupBudgets.nativeAttemptMs(isTv),
+                concurrency = SourceLookupBudgets.concurrency(isTv)
             )
             container.diagnostics.record("Stream found: ${value.provider}, ${value.kind}")
             relayBypassed = !container.mediaRoutes.useRelay(value, relayUrl, relayToken)
@@ -240,7 +486,6 @@ internal fun PlayerScreen(
     }
 
     LaunchedEffect(sources) {
-        selectedVideoQualityId = null
         videoQualities = emptyList()
     }
 
@@ -315,12 +560,12 @@ internal fun PlayerScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = {
-                                    failedProviders = emptySet()
-                                    loadAttempt++
+                                     failedProviders = emptySet()
+                                     if (anime == null) animeAttempt++ else loadAttempt++
                                 }
                              ) { Text("Retry") }
                             Button(onClick = { showSourceSheet = true }) { Text("Sources") }
-                            Button(onClick = onBack) { Text("Back") }
+                             Button(onClick = ::leavePlayer) { Text("Back") }
                         }
                         TextButton(onClick = {
                             container.settings.setAudioPreference(
@@ -339,11 +584,27 @@ internal fun PlayerScreen(
                         selectedSubtitle = selectedSubtitle,
                         playbackSpeed = PLAYBACK_SPEEDS[speedIndex],
                         selectedVideoQualityId = selectedVideoQualityId,
-                        onVideoQualitiesChanged = { videoQualities = it },
-                        onPlaybackOptions = { showControlsMenu = true },
-                        onPlaybackSubtitles = { showSubtitleSheet = true },
+                        onVideoQualitiesChanged = { options -> videoQualities = options },
+                        onPlaybackOptions = { if (!screenLocked) showControlsMenu = true },
+                        onPlaybackSubtitles = { if (!screenLocked) showSubtitleSheet = true },
+                        onPreviousEpisode = {
+                            previousEpisodeNumber()?.let { openEpisode(it); true } ?: false
+                        },
+                        onNextEpisode = {
+                            nextEpisodeNumber()?.let { openEpisode(it); true } ?: false
+                        },
+                        seekIntervalSeconds = seekInterval,
+                        gestureSettings = playerGestures,
+                        resizeMode = resizeMode,
+                        audioOffsetMs = audioOffsetMs,
+                        onResizeModeChange = { mode ->
+                            updateTitlePreferences { it.copy(resizeMode = mode) }
+                        },
+                        showPlaybackStats = showPlaybackStats,
+                        title = anime?.displayTitle.orEmpty(),
+                        episodeNumber = episode,
                         controlsLocked = showControlsMenu || showSourceSheet || showSubtitleSheet ||
-                            showQualitySheet || showSpeedSheet,
+                            showQualitySheet || showSpeedSheet || showResizeModeSheet || showAudioSyncSheet || showEpisodeSheet,
                         sleepTimer = sleepTimer,
                         touchLocked = screenLocked,
                         onSubtitleTracksChanged = { available, known ->
@@ -362,7 +623,7 @@ internal fun PlayerScreen(
                         restartToken = restartToken,
                         onControlsVisible = { controlsVisible = it },
                         onStarted = {
-                            container.repo.recordPlayback(sources?.provider, audioPreference)
+                            container.repo.recordPlayback(current.provider, audioPreference)
                             anime?.let { container.watchSync.record(it) }
                         },
                         onReduceQuality = {
@@ -372,27 +633,37 @@ internal fun PlayerScreen(
                             }
                         },
                         onProgress = { position, duration ->
-                            playbackPositionMs = position
-                            anime?.let { media ->
-                                container.watch.saveProgress(media, episode, position, duration.coerceAtLeast(0))
-                                if (duration > 0 && position >= duration * WATCH_SYNC_COMPLETION_FRACTION) {
-                                    container.watchSync.record(media, episode)
+                            if (!ended) {
+                                val safePosition = position.coerceAtLeast(0L)
+                                val safeDuration = duration.coerceAtLeast(0L)
+                                if (safePosition > 0L || safeDuration > 0L || playbackPositionMs == 0L) {
+                                    playbackPositionMs = safePosition
+                                    playbackDurationMs = safeDuration
+                                    anime?.let { media ->
+                                        container.watch.saveProgress(media, episode, safePosition, safeDuration)
+                                        if (safeDuration > 0 && safePosition >= safeDuration * WATCH_SYNC_COMPLETION_FRACTION) {
+                                            container.watchSync.record(media, episode)
+                                        }
+                                    }
                                 }
                             }
                         },
                         onFinished = {
-                            ended = true
-                            anime?.let { media -> markEpisodeFinished(container, media, episode, nextEpisodeNumber()) }
+                            if (!ended) {
+                                ended = true
+                                anime?.let { media -> markEpisodeFinished(container, media, episode, nextEpisodeNumber()) }
+                            }
                         },
                         onError = { message, position ->
-                            playbackPositionMs = position
-                            anime?.let { container.watch.saveProgress(it, episode, position) }
-                            container.mediaRoutes.invalidate(sources)
+                            val safePosition = position.takeIf { it > 0L } ?: playbackPositionMs
+                            playbackPositionMs = safePosition
+                            anime?.let { container.watch.saveProgress(it, episode, safePosition, playbackDurationMs) }
+                            container.mediaRoutes.invalidate(current)
                             if (relayUrl.isNotBlank() && !routeRetried) {
                                 routeRetried = true
                                 relayBypassed = !relayBypassed
                             } else {
-                                val provider = sources?.provider
+                                val provider = current.provider
                                 container.repo.invalidateSource(animeId, episode, audioPreference, provider)
                                 if (provider == null) {
                                     error = message
@@ -433,15 +704,42 @@ internal fun PlayerScreen(
         if (ended) {
             EpisodeEndOverlay(
                 nextEpisode = nextEpisodeNumber(),
-                autoplay = autoplayNextEpisode && !sleepTimer.expired,
+                autoplay = autoplayNextEpisode && !stopAtEpisodeEnd && !sleepTimer.expired,
+                countdownSeconds = autoplayCountdown,
                 onReplay = {
                     ended = false
                     restartToken++
                 },
                 onNext = {
-                    nextEpisodeNumber()?.let(onNextEpisode)
+                    nextEpisodeNumber()?.let(::openEpisode)
                 }
             )
+        }
+
+        if (switchingEpisode || episodeSwitchError != null) {
+            Surface(
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = Color.Black.copy(alpha = 0.86f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (switchingEpisode) CircularProgressIndicator(color = Color.White)
+                    Text(
+                        episodeSwitchError ?: "Checking episode source…",
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                    if (episodeSwitchError != null) {
+                        TextButton(onClick = { episodeSwitchError = null }) {
+                            Text("Dismiss", color = Color.White)
+                        }
+                    }
+                }
+            }
         }
 
         if (screenLocked) {
@@ -451,11 +749,12 @@ internal fun PlayerScreen(
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(16.dp)
+                    .focusRequester(unlockFocus)
             ) { Text("Unlock") }
         }
 
         AnimatedVisibility(
-            visible = (context.findActivity() as? MainActivity)?.pipMode != true &&
+            visible = !screenLocked && (context.findActivity() as? MainActivity)?.pipMode != true &&
                 (controlsVisible || sources?.kind == PlaybackKind.EMBED),
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(150)),
@@ -487,7 +786,8 @@ internal fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        onClick = onBack,
+                        onClick = ::leavePlayer,
+                        enabled = !screenLocked,
                         shape = CircleShape,
                         color = Color.White.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
@@ -518,6 +818,14 @@ internal fun PlayerScreen(
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
+                    PlayerEpisodeControls(
+                        episode = episode,
+                        previousAvailable = previousEpisodeNumber() != null,
+                        nextAvailable = nextEpisodeNumber() != null,
+                        onPrevious = { if (!screenLocked) previousEpisodeNumber()?.let(::openEpisode) },
+                        onSelect = { if (!screenLocked) showEpisodeSheet = true },
+                        onNext = { if (!screenLocked) nextEpisodeNumber()?.let(::openEpisode) }
+                    )
                     val actualAudio = sources?.audio ?: audioPreference
                     if (sources != null) {
                         Surface(
@@ -530,6 +838,7 @@ internal fun PlayerScreen(
                                     }
                                 )
                             },
+                            enabled = !screenLocked,
                             shape = RoundedCornerShape(50),
                             color = Color.White.copy(alpha = 0.12f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
@@ -567,16 +876,36 @@ internal fun PlayerScreen(
                     onClick = { showControlsMenu = false; showQualitySheet = true }
                 )
                 PlayerPanelRow(
+                    label = "Picture size",
+                    detail = PlayerResizeMode.from(resizeMode).label,
+                    onClick = { showControlsMenu = false; showResizeModeSheet = true }
+                )
+                PlayerPanelRow(
+                    label = "Audio sync",
+                    detail = audioSyncLabel(audioOffsetMs),
+                    onClick = { showControlsMenu = false; showAudioSyncSheet = true }
+                )
+                PlayerPanelRow(
                     label = "Playback speed",
                     detail = speedLabel(PLAYBACK_SPEEDS[speedIndex]),
                     onClick = { showControlsMenu = false; showSpeedSheet = true }
                 )
                 PlayerPanelRow(
                     label = "Sleep timer",
-                    detail = sleepTimer.label,
+                    detail = sleepTimerRemaining,
                     onClick = sleepTimer::cycle
                 )
             }
+            PlayerPanelRow(
+                label = "Episodes",
+                detail = "${episodeNumbers.size} available",
+                onClick = { showControlsMenu = false; showEpisodeSheet = true }
+            )
+            PlayerPanelRow(
+                label = "Playback statistics",
+                detail = if (showPlaybackStats) "On" else "Off",
+                onClick = { showPlaybackStats = !showPlaybackStats }
+            )
             PlayerPanelRow(
                 label = "Screen lock",
                 detail = if (screenLocked) "On" else "Off",
@@ -608,7 +937,9 @@ internal fun PlayerScreen(
             qualities = videoQualities,
             selectedId = selectedVideoQualityId,
             onSelect = { id ->
-                selectedVideoQualityId = id
+                updateTitlePreferences {
+                    it.copy(qualityHeight = videoQualities.firstOrNull { option -> option.id == id }?.height)
+                }
                 showQualitySheet = false
             },
             onDismiss = { showQualitySheet = false }
@@ -620,11 +951,52 @@ internal fun PlayerScreen(
             speeds = PLAYBACK_SPEEDS.toList(),
             selected = PLAYBACK_SPEEDS[speedIndex],
             onSelect = { speed ->
-                speedIndex = nearestSpeedIndex(speed)
-                container.settings.setPlaybackSpeed(PLAYBACK_SPEEDS[speedIndex])
+                val selectedSpeed = PLAYBACK_SPEEDS[nearestSpeedIndex(speed)]
+                updateTitlePreferences(persistSpeed = true) { it.copy(speed = selectedSpeed) }
                 showSpeedSheet = false
             },
             onDismiss = { showSpeedSheet = false }
+        )
+    }
+
+    if (showResizeModeSheet) {
+        PlayerPanel("Picture size", onDismiss = { showResizeModeSheet = false }) {
+            PlayerResizeMode.entries.forEach { mode ->
+                PlayerPanelRow(mode.label, selected = resizeMode == mode.value, onClick = {
+                    updateTitlePreferences { it.copy(resizeMode = mode.value) }
+                    showResizeModeSheet = false
+                })
+            }
+        }
+    }
+
+    if (showAudioSyncSheet) {
+        PlayerPanel("Audio sync", onDismiss = { showAudioSyncSheet = false }) {
+            Text("Adjust audio in 50 ms steps. Positive values delay sound.", modifier = Modifier.padding(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    updateTitlePreferences { it.copy(audioOffsetMs = (it.audioOffsetMs - 50).coerceIn(-5_000, 5_000)) }
+                }) { Text("Earlier") }
+                Text(audioSyncLabel(audioOffsetMs), modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                TextButton(onClick = {
+                    updateTitlePreferences { it.copy(audioOffsetMs = (it.audioOffsetMs + 50).coerceIn(-5_000, 5_000)) }
+                }) { Text("Later") }
+            }
+            TextButton(onClick = {
+                updateTitlePreferences { it.copy(audioOffsetMs = 0) }
+            }) { Text("Reset timing") }
+        }
+    }
+
+    if (showEpisodeSheet) {
+        PlayerEpisodeSheet(
+            episodes = episodeNumbers,
+            selected = episode,
+            onSelect = { selected ->
+                showEpisodeSheet = false
+                if (selected != episode) openEpisode(selected)
+            },
+            onDismiss = { showEpisodeSheet = false }
         )
     }
 
@@ -638,6 +1010,7 @@ internal fun PlayerScreen(
             },
             current = sources?.provider ?: preferredProvider,
             onSelect = { id ->
+                anime?.let { container.watch.saveProgress(it, episode, playbackPositionMs) }
                 preferredProvider = id
                 failedProviders = emptySet()
                 showSourceSheet = false
@@ -674,28 +1047,131 @@ internal fun OfflinePlayerScreen(
     onBack: () -> Unit,
     onPlayDownload: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val playerScope = rememberCoroutineScope()
     val downloads by container.downloads.entries.collectAsStateWithLifecycle()
+    val audioPreference by container.settings.audioPreference.collectAsStateWithLifecycle()
+    val globalPlaybackSpeed by container.settings.playbackSpeed.collectAsStateWithLifecycle()
     val subtitlePreferences by container.settings.subtitles.collectAsStateWithLifecycle()
     val autoSkipOpenings by container.settings.autoSkipOpenings.collectAsStateWithLifecycle()
     val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
     val autoplayNextEpisode by container.settings.autoplayNextEpisode.collectAsStateWithLifecycle()
+    val autoplayCountdown by container.settings.autoplayCountdownSeconds.collectAsStateWithLifecycle()
+    val stopAtEpisodeEnd by container.settings.stopAtEpisodeEnd.collectAsStateWithLifecycle()
+    val seekInterval by container.settings.seekIntervalSeconds.collectAsStateWithLifecycle()
+    val playerGestures by container.settings.playerGestures.collectAsStateWithLifecycle()
     val entry = downloads.firstOrNull { it.id == downloadId }
+    val source = entry?.takeIf { it.state == com.skianime.app.data.DownloadState.COMPLETE }?.source
+    var playbackPositionMs by remember(downloadId) {
+        mutableStateOf(entry?.let { container.watch.resumePosition(it.anime.id, it.episode) } ?: 0L)
+    }
+    var playbackDurationMs by remember(downloadId) { mutableStateOf(0L) }
     var playbackError by remember(downloadId) { mutableStateOf<String?>(null) }
+    var episodeSwitchError by remember(downloadId) { mutableStateOf<String?>(null) }
+    var switchingEpisode by remember(downloadId) { mutableStateOf(false) }
+    var ended by remember(downloadId) { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
-    PlayerWindowEffects()
+    var screenLocked by remember(downloadId) { mutableStateOf(false) }
+    var localMediaAvailable by remember(downloadId) { mutableStateOf<Boolean?>(null) }
+    var availabilityAttempt by remember(downloadId) { mutableIntStateOf(0) }
+    val offlineContext = context.applicationContext
+    val offlineAvailability = remember(offlineContext, entry?.anime?.id, availabilityAttempt) {
+        OfflineAvailabilityCache { media -> isOfflineEpisodeAvailable(offlineContext, media) }
+    }
+    val unlockFocus = remember(downloadId) { FocusRequester() }
+    var sleepTimerTick by remember { mutableIntStateOf(0) }
+    val sleepTimerRemaining = remember(sleepTimerTick, sleepTimer.deadline) { sleepTimer.remainingLabel() }
+    LaunchedEffect(downloadId, entry?.anime?.id, entry?.episode) {
+        val current = entry ?: return@LaunchedEffect
+        playbackPositionMs = container.watch.resumePosition(current.anime.id, current.episode)
+        playbackDurationMs = container.watch.progress(current.anime.id)
+            ?.takeIf { it.episode == current.episode }?.durationMs ?: 0L
+    }
+    LaunchedEffect(downloadId, source, availabilityAttempt) {
+        localMediaAvailable = null
+        localMediaAvailable = source?.let { isOfflineEpisodeAvailable(context, it) } ?: false
+    }
+    LaunchedEffect(sleepTimer.deadline) {
+        val deadline = sleepTimer.deadline
+        while (deadline > 0 && sleepTimer.deadline == deadline) {
+            delay(1_000)
+            sleepTimerTick++
+        }
+    }
+    BackHandler(enabled = screenLocked) { screenLocked = false }
+    LaunchedEffect(screenLocked) {
+        if (screenLocked && context.isTelevision()) unlockFocus.requestFocus()
+    }
+
+    fun switchToDownload(
+        targetId: String,
+        requestedAudio: com.skianime.app.data.AudioPreference? = null,
+        saveCurrent: Boolean = true
+    ): Boolean {
+        val current = entry ?: return false
+        if (switchingEpisode || screenLocked) return false
+        switchingEpisode = true
+        episodeSwitchError = null
+        playerScope.launch {
+            try {
+                val target = container.downloads.get(targetId)
+                    ?.takeIf {
+                        it.anime.id == current.anime.id &&
+                            it.state == com.skianime.app.data.DownloadState.COMPLETE &&
+                            it.source != null && it.audio == (requestedAudio ?: current.audio) &&
+                            (it.source.audio == null || it.source.audio == it.audio)
+                    } ?: error("That downloaded episode is no longer available")
+                val targetCandidate = target.offlineCandidate()
+                    ?: error("That downloaded episode is no longer available")
+                val latestTarget = offlineAvailability.revalidateSelection(targetCandidate) {
+                    container.downloads.get(targetId)
+                } ?: error("That download changed or its local media is missing or incomplete")
+                if (saveCurrent) {
+                    container.watch.saveProgress(
+                        current.anime,
+                        current.episode,
+                        playbackPositionMs,
+                        playbackDurationMs
+                    )
+                }
+                container.settings.setAudioPreference(target.audio)
+                onPlayDownload(latestTarget.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                episodeSwitchError = failure.message ?: "Could not open that downloaded episode"
+            } finally {
+                switchingEpisode = false
+            }
+        }
+        return true
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        val source = entry?.takeIf { it.state == com.skianime.app.data.DownloadState.COMPLETE }?.source
-        if (source == null) {
+        if (entry == null || source == null || localMediaAvailable != true) {
             Column(
                 modifier = Modifier.align(Alignment.Center).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    playbackError ?: entry?.message ?: "This download is no longer available.",
-                    color = Color.White,
-                    textAlign = TextAlign.Center
-                )
+                if (source != null && localMediaAvailable == null) {
+                    CircularProgressIndicator(color = Color.White)
+                    Text("Checking downloaded files…", color = Color.White, modifier = Modifier.padding(top = 16.dp))
+                } else {
+                    Text(
+                        playbackError ?: when {
+                            entry == null -> "This download is no longer available."
+                            source != null && localMediaAvailable == false -> "Downloaded media is missing or incomplete."
+                            else -> entry.message ?: "This download is no longer available."
+                        },
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                    if (entry != null && source != null) {
+                        TextButton(onClick = { availabilityAttempt++ }) {
+                            Text("Check again", color = Color.White)
+                        }
+                    }
+                }
                 Button(onClick = onBack, modifier = Modifier.padding(top = 16.dp)) { Text("Back") }
             }
         } else {
@@ -706,12 +1182,48 @@ internal fun OfflinePlayerScreen(
             var showSubtitles by remember(source) { mutableStateOf(false) }
             var showOptions by remember(source) { mutableStateOf(false) }
             var showSpeed by remember(source) { mutableStateOf(false) }
-            var speed by remember(source) { mutableStateOf(container.settings.playbackSpeed.value) }
-            var ended by remember(source) { mutableStateOf(false) }
+            var showEpisodes by remember(source) { mutableStateOf(false) }
+            var showPictureSize by remember(source) { mutableStateOf(false) }
+            var showAudioSync by remember(source) { mutableStateOf(false) }
+            var showStats by remember(source) { mutableStateOf(false) }
+            var titlePreferences by remember(entry.anime.id, globalPlaybackSpeed) {
+                mutableStateOf(container.playerTitlePreferences.get(entry.anime.id, globalPlaybackSpeed))
+            }
+            fun updateTitlePreferences(persistSpeed: Boolean = false, update: (PlayerTitlePreferences) -> PlayerTitlePreferences) {
+                titlePreferences = container.playerTitlePreferences.update(entry.anime.id, globalPlaybackSpeed, persistSpeed, update)
+            }
+            val speed = titlePreferences.speed
+            val resizeMode = titlePreferences.resizeMode
+            val audioOffsetMs = titlePreferences.audioOffsetMs
             var restartToken by remember(source) { mutableIntStateOf(0) }
-            var screenLocked by remember(source) { mutableStateOf(false) }
-            val nextDownload = downloads.playableDownload(entry.anime.id, entry.episode + 1, entry.audio, entry.quality)
-            val nextEpisode = entry.anime.episodes?.takeIf { entry.episode < it }?.let { entry.episode + 1 }
+            val candidates = offlineDownloadCandidates(downloads, entry.anime.id)
+            var availableCandidates by remember(offlineAvailability) {
+                mutableStateOf(emptySet<OfflineDownloadCandidate>())
+            }
+            LaunchedEffect(offlineAvailability, candidates) {
+                offlineAvailability.scan(candidates) {
+                    availableCandidates = it
+                }
+            }
+            val verifiedDownloads = downloads.filter { download ->
+                download.anime.id == entry.anime.id &&
+                    download.offlineCandidate()?.let { it in availableCandidates } == true
+            }
+                .groupBy { it.audio to it.episode }
+                .values
+                .mapNotNull { versions -> versions.maxByOrNull { if (it.quality == entry.quality) 1 else 0 } }
+            val episodeDownloads = verifiedDownloads.filter { it.audio == entry.audio }.sortedBy { it.episode }
+            val verifiedEpisodes = episodeDownloads
+            val previousDownload = verifiedEpisodes.lastOrNull { it.episode < entry.episode }
+            val nextDownload = verifiedEpisodes.firstOrNull { it.episode > entry.episode }
+            val alternateAudio = if (entry.audio == audioPreference) {
+                if (entry.audio == AudioPreference.SUB) AudioPreference.DUB else AudioPreference.SUB
+            } else {
+                audioPreference
+            }
+            val alternateAudioDownload = verifiedDownloads.firstOrNull {
+                it.episode == entry.episode && it.audio == alternateAudio
+            }
             VideoPlayer(
                 sources = source,
                 selectedSubtitle = selectedSubtitle,
@@ -723,12 +1235,31 @@ internal fun OfflinePlayerScreen(
                 skipIntervals = entry.skipIntervals,
                 autoSkipOpenings = autoSkipOpenings,
                 autoSkipEndings = autoSkipEndings,
-                resumePositionMs = container.watch.resumePosition(entry.anime.id, entry.episode),
+                resumePositionMs = playbackPositionMs,
                 restartToken = restartToken,
                 onControlsVisible = { controlsVisible = it },
-                onPlaybackOptions = { showOptions = true },
-                onPlaybackSubtitles = { showSubtitles = true },
-                controlsLocked = showOptions || showSubtitles || showSpeed,
+                onPlaybackOptions = { if (!screenLocked) showOptions = true },
+                onPlaybackSubtitles = { if (!screenLocked) showSubtitles = true },
+                onPreviousEpisode = {
+                    if (screenLocked || switchingEpisode) true
+                    else previousDownload?.let { switchToDownload(it.id, saveCurrent = !ended) } ?: false
+                },
+                onNextEpisode = {
+                    if (screenLocked || switchingEpisode) true
+                    else nextDownload?.let { switchToDownload(it.id, saveCurrent = !ended) } ?: false
+                },
+                seekIntervalSeconds = seekInterval,
+                gestureSettings = playerGestures,
+                resizeMode = resizeMode,
+                audioOffsetMs = audioOffsetMs,
+                onResizeModeChange = { mode ->
+                    updateTitlePreferences { it.copy(resizeMode = mode) }
+                },
+                showPlaybackStats = showStats,
+                title = entry.anime.displayTitle,
+                episodeNumber = entry.episode,
+                controlsLocked = showOptions || showSubtitles || showSpeed || showEpisodes || showPictureSize ||
+                    showAudioSync || screenLocked,
                 sleepTimer = sleepTimer,
                 touchLocked = screenLocked,
                 onSubtitleTracksChanged = { available, known ->
@@ -739,17 +1270,30 @@ internal fun OfflinePlayerScreen(
                     }
                 },
                 onProgress = { position, duration ->
-                    container.watch.saveProgress(entry.anime, entry.episode, position, duration.coerceAtLeast(0))
-                    if (duration > 0 && position >= duration * WATCH_SYNC_COMPLETION_FRACTION) {
-                        container.watchSync.record(entry.anime, entry.episode)
+                    if (!ended) {
+                        val safePosition = position.coerceAtLeast(0L)
+                        val safeDuration = duration.coerceAtLeast(0L)
+                        playbackPositionMs = safePosition
+                        playbackDurationMs = safeDuration
+                        container.watch.saveProgress(entry.anime, entry.episode, safePosition, safeDuration)
+                        if (safeDuration > 0 && safePosition >= safeDuration * WATCH_SYNC_COMPLETION_FRACTION) {
+                            container.watchSync.record(entry.anime, entry.episode)
+                        }
                     }
                 },
                 onStarted = { container.watchSync.record(entry.anime) },
                 onFinished = {
-                    ended = true
-                    markEpisodeFinished(container, entry.anime, entry.episode, nextEpisode)
+                    if (!ended) {
+                        ended = true
+                        markEpisodeFinished(container, entry.anime, entry.episode, nextDownload?.episode)
+                    }
                 },
-                onError = { message, _ -> playbackError = message },
+                onError = { message, position ->
+                    val safePosition = position.takeIf { it > 0L } ?: playbackPositionMs
+                    playbackPositionMs = safePosition
+                    container.watch.saveProgress(entry.anime, entry.episode, safePosition, playbackDurationMs)
+                    playbackError = message
+                },
                 modifier = Modifier.fillMaxSize()
             )
             if (showOptions) {
@@ -762,7 +1306,21 @@ internal fun OfflinePlayerScreen(
                         showOptions = false
                         showSpeed = true
                     })
-                    PlayerPanelRow("Sleep timer", sleepTimer.label, onClick = sleepTimer::cycle)
+                    PlayerPanelRow("Picture size", PlayerResizeMode.from(resizeMode).label, onClick = {
+                        showOptions = false
+                        showPictureSize = true
+                    })
+                    PlayerPanelRow("Audio sync", audioSyncLabel(audioOffsetMs), onClick = {
+                        showOptions = false
+                        showAudioSync = true
+                    })
+                    PlayerPanelRow("Episodes", "${episodeDownloads.size} downloaded", onClick = {
+                        showOptions = false
+                        showEpisodes = true
+                    })
+                    PlayerPanelRow("Playback statistics", if (showStats) "On" else "Off", onClick = {
+                        showStats = !showStats
+                    })
                     PlayerPanelRow("Screen lock", if (screenLocked) "On" else "Off", onClick = {
                         screenLocked = !screenLocked
                         showOptions = false
@@ -773,26 +1331,100 @@ internal fun OfflinePlayerScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(8.dp)
                     )
+                    PlayerPanelRow(
+                        "Audio",
+                        "${entry.audio.label} · ${if (alternateAudioDownload == null) "no ${alternateAudio.label} download" else "switch to ${alternateAudio.label}"}",
+                        onClick = {
+                            alternateAudioDownload?.let { download ->
+                                switchToDownload(download.id, alternateAudio, saveCurrent = !ended)
+                                showOptions = false
+                            }
+                        }
+                    )
+                    PlayerPanelRow("Sleep timer", sleepTimerRemaining, onClick = sleepTimer::cycle)
+                    PlayerPanelRow(
+                        "Stop at episode end",
+                        if (stopAtEpisodeEnd) "On" else "Off",
+                        selected = stopAtEpisodeEnd,
+                        onClick = { container.settings.setStopAtEpisodeEnd(!stopAtEpisodeEnd) }
+                    )
+                    PlayerPanelRow(
+                        "Autoplay next episode",
+                        if (autoplayNextEpisode) "On" else "Off",
+                        selected = autoplayNextEpisode,
+                        onClick = { container.settings.setAutoplayNextEpisode(!autoplayNextEpisode) }
+                    )
+                    Text("Autoplay countdown", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(8.dp))
+                    listOf(3, 5, 10, 15, 30).forEach { seconds ->
+                        PlayerPanelRow(
+                            "${seconds}s",
+                            selected = autoplayCountdown == seconds,
+                            onClick = { container.settings.setAutoplayCountdownSeconds(seconds) }
+                        )
+                    }
                 }
             }
             if (showSpeed) {
                 PlaybackSpeedSheet(
                     speeds = PLAYBACK_SPEEDS.toList(),
                     selected = speed,
-                    onSelect = { speed = it; container.settings.setPlaybackSpeed(it); showSpeed = false },
+                    onSelect = { selectedSpeed ->
+                        updateTitlePreferences(persistSpeed = true) { it.copy(speed = selectedSpeed) }
+                        showSpeed = false
+                    },
                     onDismiss = { showSpeed = false }
+                )
+            }
+            if (showPictureSize) {
+                PlayerPanel("Picture size", onDismiss = { showPictureSize = false }) {
+                    PlayerResizeMode.entries.forEach { mode ->
+                        PlayerPanelRow(mode.label, selected = resizeMode == mode.value, onClick = {
+                            updateTitlePreferences { it.copy(resizeMode = mode.value) }
+                            showPictureSize = false
+                        })
+                    }
+                }
+            }
+            if (showAudioSync) {
+                PlayerPanel("Audio sync", onDismiss = { showAudioSync = false }) {
+                    Text("Adjust audio in 50 ms steps. Positive values delay sound.", modifier = Modifier.padding(8.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            updateTitlePreferences { it.copy(audioOffsetMs = it.audioOffsetMs - 50) }
+                        }) { Text("Earlier") }
+                        Text(audioSyncLabel(audioOffsetMs), modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                        TextButton(onClick = {
+                            updateTitlePreferences { it.copy(audioOffsetMs = it.audioOffsetMs + 50) }
+                        }) { Text("Later") }
+                    }
+                    TextButton(onClick = {
+                        updateTitlePreferences { it.copy(audioOffsetMs = 0) }
+                    }) { Text("Reset timing") }
+                }
+            }
+            if (showEpisodes) {
+                PlayerEpisodeSheet(
+                    episodes = verifiedEpisodes.map { it.episode },
+                    selected = entry.episode,
+                    onSelect = { selected ->
+                        showEpisodes = false
+                        verifiedEpisodes.firstOrNull { it.episode == selected }
+                            ?.let { switchToDownload(it.id, saveCurrent = !ended) }
+                    },
+                    onDismiss = { showEpisodes = false }
                 )
             }
             if (ended) {
                 EpisodeEndOverlay(
                     nextEpisode = nextDownload?.episode,
-                    autoplay = autoplayNextEpisode && !sleepTimer.expired,
+                    autoplay = autoplayNextEpisode && !stopAtEpisodeEnd && !sleepTimer.expired,
+                    countdownSeconds = autoplayCountdown,
                     onReplay = {
                         ended = false
                         restartToken++
                     },
                     onNext = {
-                        nextDownload?.let { onPlayDownload(it.id) }
+                        nextDownload?.let { switchToDownload(it.id, saveCurrent = false) }
                     }
                 )
             }
@@ -817,12 +1449,39 @@ internal fun OfflinePlayerScreen(
                     onClick = { screenLocked = false },
                     modifier = Modifier
                         .align(Alignment.TopEnd)
+                        .focusRequester(unlockFocus)
                         .statusBarsPadding()
                         .padding(16.dp)
-                ) { Text("Unlock") }
+                    ) { Text("Unlock") }
+            }
+            if (switchingEpisode || episodeSwitchError != null) {
+                Surface(
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.Black.copy(alpha = 0.88f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (switchingEpisode) CircularProgressIndicator(color = Color.White)
+                        Text(
+                            episodeSwitchError ?: "Checking downloaded episode…",
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                        if (episodeSwitchError != null) {
+                            TextButton(onClick = { episodeSwitchError = null }) {
+                                Text("Dismiss", color = Color.White)
+                            }
+                        }
+                    }
+                }
             }
             AnimatedVisibility(
-                visible = controlsVisible && (LocalContext.current.findActivity() as? MainActivity)?.pipMode != true,
+                visible = controlsVisible && !screenLocked &&
+                    (LocalContext.current.findActivity() as? MainActivity)?.pipMode != true,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(150)),
                 modifier = Modifier.align(Alignment.TopStart)
@@ -838,6 +1497,7 @@ internal fun OfflinePlayerScreen(
                 ) {
                     Surface(
                         onClick = onBack,
+                        enabled = !screenLocked,
                         shape = CircleShape,
                         color = Color.White.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
@@ -863,6 +1523,32 @@ internal fun OfflinePlayerScreen(
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
+                    PlayerEpisodeControls(
+                        episode = entry.episode,
+                        previousAvailable = previousDownload != null,
+                        nextAvailable = nextDownload != null,
+                        onPrevious = { previousDownload?.let { switchToDownload(it.id, saveCurrent = !ended) } },
+                        onSelect = { if (!screenLocked) showEpisodes = true },
+                        onNext = { nextDownload?.let { switchToDownload(it.id, saveCurrent = !ended) } }
+                    )
+                    Surface(
+                        onClick = {
+                            alternateAudioDownload?.let {
+                                switchToDownload(it.id, alternateAudio, saveCurrent = !ended)
+                            }
+                        },
+                        enabled = alternateAudioDownload != null && !screenLocked,
+                        shape = RoundedCornerShape(50),
+                        color = Color.White.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+                    ) {
+                        Text(
+                            "${entry.audio.label} · ${if (alternateAudioDownload == null) "Offline" else alternateAudio.label}",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+                        )
+                    }
                 }
             }
             playbackError?.let {
@@ -877,11 +1563,11 @@ internal fun OfflinePlayerScreen(
 }
 
 @Composable
-private fun PlayerWindowEffects() {
+internal fun PlayerWindowEffects() {
     val view = LocalView.current
     val context = LocalContext.current
 
-    DisposableEffect(Unit) {
+    DisposableEffect(context) {
         val activity = context.findActivity()
         val previousOrientation = activity?.requestedOrientation
         val rotate = !context.isTelevision()
@@ -909,19 +1595,21 @@ private fun PlayerWindowEffects() {
 private fun EpisodeEndOverlay(
     nextEpisode: Int?,
     autoplay: Boolean = false,
+    countdownSeconds: Int = 5,
     onReplay: () -> Unit,
     onNext: () -> Unit
 ) {
-    var cancelled by remember(nextEpisode, autoplay) { mutableStateOf(false) }
-    var secondsLeft by remember(nextEpisode, autoplay) { mutableIntStateOf(5) }
+    var cancelled by remember(nextEpisode, autoplay, countdownSeconds) { mutableStateOf(false) }
+    var secondsLeft by remember(nextEpisode, autoplay, countdownSeconds) { mutableIntStateOf(countdownSeconds) }
+    val currentOnNext by rememberUpdatedState(onNext)
     val countdownActive = autoplay && nextEpisode != null && !cancelled
-    LaunchedEffect(autoplay, nextEpisode, cancelled) {
+    LaunchedEffect(autoplay, nextEpisode, cancelled, countdownSeconds) {
         if (!countdownActive) return@LaunchedEffect
         while (secondsLeft > 0) {
             delay(1_000)
             secondsLeft--
         }
-        if (secondsLeft == 0) onNext()
+        if (secondsLeft == 0) currentOnNext()
     }
     Box(
         modifier = Modifier
@@ -977,6 +1665,16 @@ private fun VideoPlayer(
     onError: (String, Long) -> Unit,
     onPlaybackOptions: (() -> Unit)? = null,
     onPlaybackSubtitles: (() -> Unit)? = null,
+    onPreviousEpisode: () -> Boolean = { false },
+    onNextEpisode: () -> Boolean = { false },
+    seekIntervalSeconds: Int = 10,
+    gestureSettings: PlayerGestureSettings = PlayerGestureSettings(),
+    resizeMode: Int = 0,
+    audioOffsetMs: Int = 0,
+    onResizeModeChange: (Int) -> Unit = {},
+    showPlaybackStats: Boolean = false,
+    title: String = "",
+    episodeNumber: Int? = null,
     onReduceQuality: () -> Unit = {},
     controlsLocked: Boolean = false,
     sleepTimer: PlaybackSleepTimer,
@@ -990,143 +1688,167 @@ private fun VideoPlayer(
     val inPip = activity?.pipMode == true
     val subtitlePreferences by appContainer.settings.subtitles.collectAsStateWithLifecycle()
     val textOffsetUs = remember { AtomicLong(subtitlePreferences.offsetMs * 1000L) }
-    var appliedTextOffset by remember { mutableIntStateOf(subtitlePreferences.offsetMs) }
-    val cacheLease = remember { appContainer.playbackCache.acquire() }
+    val audioSyncOffset = remember { AtomicInteger(audioOffsetMs) }
+    val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
+    val initialBrightness = remember(activity) {
+        activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f }
+            ?: runCatching {
+                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+            }.getOrDefault(0.5f)
+    }
+    val savedWindowBrightness = remember(activity) { activity?.window?.attributes?.screenBrightness ?: -1f }
+    var gestureBrightness by remember(activity) { mutableStateOf(initialBrightness) }
     val constrainedPlayback = remember(context) {
         val isTelevision = context.isTelevision()
         val activityManager = context.getSystemService(ActivityManager::class.java)
         isTelevision || !android.os.Process.is64Bit() || activityManager?.isLowRamDevice == true
     }
-    val stallMonitor = remember(sources, relayUrl, relayToken, restartToken) { PlaybackStallMonitor() }
-    val qualityMonitor = remember(sources) { PlaybackQualityMonitor() }
-    var appliedRestartToken by remember { mutableIntStateOf(restartToken) }
-    val exoPlayer = remember {
-        val renderers = SubtitleRenderers(context, textOffsetUs)
-            .setEnableDecoderFallback(true)
-        ExoPlayer.Builder(context, renderers)
-            .setSeekBackIncrementMs(RemotePlayerView.SEEK_INCREMENT_MS)
-            .setSeekForwardIncrementMs(RemotePlayerView.SEEK_INCREMENT_MS)
-            .setLoadControl(playbackLoadControl(constrainedPlayback))
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-            .apply {
-                setWakeMode(C.WAKE_MODE_NETWORK)
-                trackSelectionParameters = trackSelectionParameters.buildUpon()
-                    .setMaxVideoBitrate(if (constrainedPlayback) 2_500_000 else 5_000_000)
-                    .build()
-                if (constrainedPlayback) {
-                    trackSelectionParameters = trackSelectionParameters.buildUpon()
-                        .setMaxVideoSize(1280, 720)
-                        .build()
-                }
-            }
+    val rendererFactory = remember(seekIntervalSeconds, activity) {
+        SubtitleRenderers(context, textOffsetUs, audioSyncOffset).apply {
+            setEnableDecoderFallback(true)
+        }
     }
-    var tracksVersion by remember { mutableIntStateOf(0) }
-    var nativeView by remember { mutableStateOf<RemotePlayerView?>(null) }
-    var nativeControlsVisible by remember { mutableStateOf(true) }
-    var renderedFrame by remember { mutableStateOf(false) }
-    var failureReported by remember { mutableStateOf(false) }
-    var activeSkip by remember(sources) { mutableStateOf<SkipInterval?>(null) }
-    var skippedSegments by remember(sources) { mutableStateOf(emptySet<String>()) }
-    var holdFastForward by remember { mutableStateOf(false) }
-    var seekDirection by remember { mutableIntStateOf(0) }
-    var seekCueToken by remember { mutableIntStateOf(0) }
+    val exoPlayer = remember(seekIntervalSeconds, activity) {
+        createPlaybackPlayer(context, rendererFactory, seekIntervalSeconds, constrainedPlayback)
+    }
+    val cacheLease = remember(exoPlayer) { appContainer.playbackCache.acquire() }
+    val owner = remember(exoPlayer) { PlaybackResourceOwner(context, exoPlayer, cacheLease::release) }
+    var playbackActive by remember(owner) { mutableStateOf(false) }
+    var appliedRestartToken by remember(exoPlayer) { mutableIntStateOf(restartToken) }
+    var preparedSources by remember(exoPlayer) { mutableStateOf<EpisodeSources?>(null) }
+    var recreationPoint by remember { mutableStateOf<PlaybackResumePoint?>(null) }
+    val preparationRequest = remember(sources, relayUrl, relayToken, restartToken, subtitlePreferences.offsetMs, exoPlayer) {
+        Any()
+    }
+    val currentPreparationRequest by rememberUpdatedState(preparationRequest)
+    var tracksVersion by remember(exoPlayer) { mutableIntStateOf(0) }
+    var nativeView by remember(exoPlayer) { mutableStateOf<RemotePlayerView?>(null) }
+    var nativeGestures by remember(exoPlayer) { mutableStateOf<PlayerGestures?>(null) }
+    val playerViewRef = remember(exoPlayer) { AtomicReference<RemotePlayerView?>(null) }
+    val gesturesRef = remember(exoPlayer) { AtomicReference<PlayerGestures?>(null) }
+    var nativeControlsVisible by remember(exoPlayer) { mutableStateOf(true) }
+    var activeSkip by remember(sources, restartToken, exoPlayer) { mutableStateOf<SkipInterval?>(null) }
+    var skippedSegments by remember(sources, restartToken, exoPlayer) { mutableStateOf(emptySet<String>()) }
+    var holdFastForward by remember(exoPlayer) { mutableStateOf(false) }
+    var seekDirection by remember(exoPlayer) { mutableIntStateOf(0) }
+    var seekCueToken by remember(exoPlayer) { mutableIntStateOf(0) }
+    var gestureFeedback by remember(exoPlayer) { mutableStateOf<String?>(null) }
+    var statsTick by remember(exoPlayer) { mutableIntStateOf(0) }
     val currentOnError by rememberUpdatedState(onError)
     val currentOnFinished by rememberUpdatedState(onFinished)
     val currentOnProgress by rememberUpdatedState(onProgress)
     val currentOnVideoQualitiesChanged by rememberUpdatedState(onVideoQualitiesChanged)
     val currentSources by rememberUpdatedState(sources)
+    val currentActivity by rememberUpdatedState(activity)
     val currentOnControlsVisible by rememberUpdatedState(onControlsVisible)
     val currentOnSubtitleTracksChanged by rememberUpdatedState(onSubtitleTracksChanged)
     val currentOnStarted by rememberUpdatedState(onStarted)
     val currentOnReduceQuality by rememberUpdatedState(onReduceQuality)
+    val currentOnPreviousEpisode by rememberUpdatedState(onPreviousEpisode)
+    val currentOnNextEpisode by rememberUpdatedState(onNextEpisode)
+    val currentGestureSettings by rememberUpdatedState(gestureSettings)
+    val currentResizeMode by rememberUpdatedState(resizeMode)
+    val currentSeekInterval by rememberUpdatedState(seekIntervalSeconds)
+    val currentOnResizeModeChange by rememberUpdatedState(onResizeModeChange)
     val currentQuality by rememberUpdatedState(selectedVideoQualityId)
     val currentTouchLocked by rememberUpdatedState(touchLocked)
+    val currentControlsLocked by rememberUpdatedState(controlsLocked)
+    val currentInPip by rememberUpdatedState(inPip)
+    val currentSleepTimer by rememberUpdatedState(sleepTimer)
 
-    DisposableEffect(Unit) {
-        val listener = object : Player.Listener {
-            override fun onTracksChanged(tracks: Tracks) {
+    val listener = remember(owner) {
+        PlaybackEventListener(
+            player = exoPlayer,
+            items = owner.items,
+            isCurrentRequest = { owner.isActive && owner.items.request === currentPreparationRequest },
+            automaticQuality = { currentQuality == null },
+            onTracks = { tracks ->
                 tracksVersion++
                 currentOnVideoQualitiesChanged(videoQualityOptions(tracks))
                 currentOnSubtitleTracksChanged(
                     playbackSubtitles(tracks, currentSources.subtitles),
                     tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
                 )
-                if (!failureReported && tracks.groups.isNotEmpty() &&
-                    exoPlayer.playbackState == Player.STATE_READY &&
-                    currentSources.kind != PlaybackKind.EMBED &&
-                    tracks.groups.none { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
-                ) {
-                    failureReported = true
-                    currentOnError("Stream has no video track", exoPlayer.currentPosition)
-                }
+            },
+            onStarted = { currentOnStarted() },
+            onFinished = { currentOnFinished() },
+            onError = { message, position -> currentOnError(message, position) },
+            onReduceQuality = {
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                    .setMaxVideoSize(854, 480).setMaxVideoBitrate(1_200_000).build()
+                currentOnReduceQuality()
+            },
+            onIsPlaying = { isPlaying ->
+                if (isPlaying && currentSleepTimer.expired) currentSleepTimer.clear()
             }
-
-            override fun onRenderedFirstFrame() {
-                renderedFrame = true
-                currentOnStarted()
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying && sleepTimer.expired) sleepTimer.clear()
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                if (failureReported) return
-                failureReported = true
-                currentOnError(error.message ?: "Playback failed", exoPlayer.currentPosition)
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_BUFFERING && renderedFrame && currentQuality == null &&
-                    qualityMonitor.buffering(SystemClock.elapsedRealtime())) {
-                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-                        .setMaxVideoSize(854, 480).setMaxVideoBitrate(1_200_000).build()
-                    currentOnReduceQuality()
-                }
-                if (playbackState == Player.STATE_ENDED) currentOnFinished()
-            }
-        }
-        exoPlayer.addListener(listener)
-        activity?.attachPipPlayer(exoPlayer)
-        onDispose {
-            activity?.attachPipPlayer(null)
-            exoPlayer.removeListener(listener)
-            nativeView?.player = null
-            if (exoPlayer.playbackState != Player.STATE_ENDED) {
-                currentOnProgress(exoPlayer.currentPosition, exoPlayer.duration)
-            }
-            exoPlayer.release()
-            cacheLease.release()
-        }
-    }
-
-    LaunchedEffect(playbackSpeed, holdFastForward) {
-        exoPlayer.playbackParameters = PlaybackParameters(
-            if (holdFastForward) FAST_FORWARD_SPEED else playbackSpeed
         )
     }
 
-    LaunchedEffect(sleepTimer.deadline, exoPlayer) {
+    DisposableEffect(owner, activity) {
+        exoPlayer.addAnalyticsListener(listener)
+        owner.activate {
+            playbackActive = false
+            activity?.detachPipPlayer(exoPlayer)
+            gesturesRef.getAndSet(null)?.dispose()
+            preparedSources?.let { prepared ->
+                recreationPoint = PlaybackResumePoint(
+                    sources = prepared,
+                    restartToken = appliedRestartToken,
+                    positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                    playWhenReady = exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED
+                )
+                if (exoPlayer.playbackState != Player.STATE_ENDED) {
+                    currentOnProgress(exoPlayer.currentPosition, exoPlayer.duration)
+                }
+            }
+        }
+        playbackActive = owner.isActive
+        activity?.attachPipPlayer(exoPlayer)
+        onDispose {
+            owner.release {
+                exoPlayer.removeAnalyticsListener(listener)
+                gesturesRef.getAndSet(null)?.dispose()
+                playerViewRef.getAndSet(null)?.player = null
+            }
+        }
+    }
+
+    DisposableEffect(activity) {
+        onDispose {
+            activity?.window?.let { window ->
+                window.attributes = window.attributes.apply { screenBrightness = savedWindowBrightness }
+            }
+        }
+    }
+
+    LaunchedEffect(exoPlayer, playbackSpeed, holdFastForward) {
+        if (!owner.isActive) return@LaunchedEffect
+        exoPlayer.playbackParameters = PlaybackParameters(
+            if (holdFastForward) PLAYER_FAST_FORWARD_SPEED else playbackSpeed
+        )
+    }
+
+    LaunchedEffect(sleepTimer, sleepTimer.deadline, exoPlayer) {
         val deadline = sleepTimer.deadline
         if (deadline > 0) {
             delay((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
-            if (sleepTimer.deadline != deadline) return@LaunchedEffect
+            if (sleepTimer.deadline != deadline || !owner.isActive) return@LaunchedEffect
             sleepTimer.expire()
             exoPlayer.pause()
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
+    LaunchedEffect(exoPlayer) {
+        while (owner.isActive) {
             delay(5000)
-            if (exoPlayer.isPlaying) currentOnProgress(exoPlayer.currentPosition, exoPlayer.duration)
+            if (owner.isActive && exoPlayer.isPlaying) currentOnProgress(exoPlayer.currentPosition, exoPlayer.duration)
         }
     }
 
-    LaunchedEffect(sources, skipIntervals, autoSkipOpenings, autoSkipEndings, skippedSegments) {
-        while (true) {
+    LaunchedEffect(exoPlayer, sources, restartToken, skipIntervals, autoSkipOpenings, autoSkipEndings, skippedSegments) {
+        while (owner.isActive) {
             delay(250)
+            if (!owner.isActive) break
             val currentSeconds = exoPlayer.currentPosition / 1000.0
             val interval = skipIntervals.firstOrNull { candidate ->
                 currentSeconds >= candidate.startSeconds && currentSeconds < candidate.endSeconds
@@ -1146,38 +1868,19 @@ private fun VideoPlayer(
         }
     }
 
-    LaunchedEffect(sources, restartToken, relayUrl, relayToken, subtitlePreferences.offsetMs) {
-        val changingOffset = appliedTextOffset != subtitlePreferences.offsetMs
-        val play = if (changingOffset) exoPlayer.playWhenReady else true
-        val startPosition = when {
-            restartToken != appliedRestartToken -> 0L
-            changingOffset -> exoPlayer.currentPosition.coerceAtLeast(0L)
-            else -> resumePositionMs.coerceAtLeast(0L)
-        }
-        appliedTextOffset = subtitlePreferences.offsetMs
+    LaunchedEffect(preparationRequest) {
+        if (!owner.isActive) return@LaunchedEffect
+        val start = playbackStartPoint(
+            sources, restartToken, resumePositionMs,
+            prepared = preparedSources?.let {
+                PlaybackResumePoint(it, appliedRestartToken, exoPlayer.currentPosition, exoPlayer.playWhenReady)
+            },
+            recreation = recreationPoint
+        )
         textOffsetUs.set(subtitlePreferences.offsetMs * 1000L)
         appliedRestartToken = restartToken
-        renderedFrame = false
-        failureReported = false
-        val page = Uri.parse(sources.pageUrl)
-        val origin = if (page.scheme != null && page.authority != null) {
-            "${page.scheme}://${page.authority}"
-        } else {
-            "https://anizone.to"
-        }
-        val headers = buildMap {
-            put("Referer", sources.pageUrl)
-            put("Origin", origin)
-            put("User-Agent", if (relayUrl.isNotBlank()) SOURCE_PROXY_USER_AGENT else PLAYER_USER_AGENT)
-            if (relayUrl.isNotBlank() && relayToken.isNotBlank()) {
-                put("Authorization", "Bearer $relayToken")
-            }
-        }
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setDefaultRequestProperties(headers)
-            .setConnectTimeoutMs(6_000)
-            .setReadTimeoutMs(8_000)
-            .setAllowCrossProtocolRedirects(false)
+        val routedSource = mediaRelayUrl(sources.url, sources.pageUrl, relayUrl)
+        val httpDataSourceFactory = mediaHttpDataSourceFactory(sources.pageUrl, relayUrl, relayToken)
         val dataSourceFactory = cacheLease.factory(DefaultDataSource.Factory(context, httpDataSourceFactory))
 
         val subtitleConfigs = sources.subtitles.mapIndexed { index, subtitle ->
@@ -1192,99 +1895,127 @@ private fun VideoPlayer(
                 .build()
         }
 
+        val mediaId = owner.items.beginItem(preparationRequest)
         val item = MediaItem.Builder()
-            .setUri(mediaRelayUrl(sources.url, sources.pageUrl, relayUrl))
+            .setMediaId(mediaId)
+            .setUri(routedSource)
             .setMimeType(if (sources.kind == PlaybackKind.HLS) MimeTypes.APPLICATION_M3U8 else MimeTypes.VIDEO_MP4)
+            .setMediaMetadata(MediaMetadata.Builder()
+                .setTitle(if (episodeNumber == null) title else "$title · Episode $episodeNumber")
+                .setArtist(sources.provider.orEmpty())
+                .build())
             .setSubtitleConfigurations(subtitleConfigs)
             .build()
         val mediaSource = DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(item)
 
-        exoPlayer.setMediaSource(mediaSource, startPosition)
+        audioSyncOffset.set(audioOffsetMs.coerceIn(-5_000, 5_000))
+        preparedSources = sources
+        exoPlayer.setMediaSource(mediaSource, start.positionMs)
         exoPlayer.prepare()
-        exoPlayer.playWhenReady = play && !sleepTimer.expired
+        exoPlayer.playWhenReady = start.playWhenReady && !currentSleepTimer.expired
     }
 
-    LaunchedEffect(sources, relayUrl, relayToken, restartToken) {
-        while (!failureReported) {
-            delay(2_000)
-            if (stallMonitor.update(
-                    SystemClock.elapsedRealtime(),
-                    exoPlayer.playbackState,
-                    exoPlayer.playWhenReady,
-                    renderedFrame,
-                    relayUrl.isNotBlank()
-                )
-            ) {
-                failureReported = true
-                currentOnError("Stream stalled", exoPlayer.currentPosition)
-            }
+    LaunchedEffect(audioOffsetMs, exoPlayer) {
+        if (!owner.isActive) return@LaunchedEffect
+        audioSyncOffset.set(audioOffsetMs.coerceIn(-5_000, 5_000))
+        if (exoPlayer.playbackState != Player.STATE_IDLE) {
+            exoPlayer.seekTo(exoPlayer.currentPosition.coerceAtLeast(0L))
         }
     }
 
-    LaunchedEffect(selectedSubtitle, tracksVersion) {
+    LaunchedEffect(preparationRequest, listener) {
+        val relayed = mediaRelayUrl(sources.url, sources.pageUrl, relayUrl) != sources.url
+        while (owner.isActive) {
+            delay(2_000)
+            if (owner.items.request !== preparationRequest) continue
+            if (owner.items.terminal) break
+            listener.checkStall(SystemClock.elapsedRealtime(), relayed)
+        }
+    }
+
+    LaunchedEffect(exoPlayer, sources, selectedSubtitle, tracksVersion) {
+        if (!owner.isActive) return@LaunchedEffect
         applySubtitleSelection(exoPlayer, sources.subtitles, selectedSubtitle)
     }
 
-    LaunchedEffect(selectedVideoQualityId, tracksVersion) {
+    LaunchedEffect(exoPlayer, selectedVideoQualityId, tracksVersion) {
+        if (!owner.isActive) return@LaunchedEffect
         applyVideoQualitySelection(exoPlayer, selectedVideoQualityId)
     }
 
-    LaunchedEffect(sources.audio, tracksVersion) {
+    LaunchedEffect(exoPlayer, sources.audio, tracksVersion) {
+        if (!owner.isActive) return@LaunchedEffect
         applyAudioSelection(exoPlayer, sources.audio)
     }
 
-    LaunchedEffect(seekCueToken) {
+    LaunchedEffect(exoPlayer, seekCueToken) {
         if (seekCueToken == 0) return@LaunchedEffect
-        delay(SEEK_CUE_DURATION_MS)
+        delay(PLAYER_GESTURE_CUE_DURATION_MS)
         seekDirection = 0
+        gestureFeedback = null
+    }
+
+    LaunchedEffect(exoPlayer, showPlaybackStats) {
+        if (!showPlaybackStats) return@LaunchedEffect
+        while (owner.isActive) {
+            delay(1_000)
+            statsTick++
+        }
     }
 
     Box(modifier = modifier) {
-        AndroidView(
+        key(exoPlayer) {
+            AndroidView(
             factory = { ctx ->
-                (LayoutInflater.from(ctx).inflate(R.layout.playback_view, null) as RemotePlayerView).apply {
+                val frame = PlaybackInputFrame(ctx)
+                frame.playerView.apply {
                     nativeView = this
-                    val gestures = GestureDetector(
-                        ctx,
-                        object : GestureDetector.SimpleOnGestureListener() {
-                            override fun onDown(event: MotionEvent): Boolean = true
-
-                            override fun onDoubleTap(event: MotionEvent): Boolean {
-                                val direction = if (event.x < width / 2f) -1 else 1
-                                val target = (exoPlayer.currentPosition + direction * SEEK_STEP_MS)
-                                    .coerceAtLeast(0L)
-                                val duration = exoPlayer.duration
-                                exoPlayer.seekTo(
-                                    if (duration > 0L && duration != C.TIME_UNSET) {
-                                        target.coerceAtMost(duration)
-                                    } else {
-                                        target
-                                    }
-                                )
-                                seekDirection = direction
-                                seekCueToken++
-                                return true
+                    playerViewRef.set(this)
+                    val gestures = PlayerGestures(
+                        context = ctx,
+                        player = exoPlayer,
+                        audioManager = audioManager,
+                        settings = { currentGestureSettings },
+                        isLocked = { currentTouchLocked || currentControlsLocked || currentInPip || !owner.isActive },
+                        isTelevision = context.isTelevision(),
+                        enabled = true,
+                        seekIntervalSeconds = { currentSeekInterval },
+                        resizeMode = { currentResizeMode },
+                        initialBrightness = gestureBrightness,
+                        formatPosition = ::seekPositionLabel,
+                        onToggleControls = {
+                            nativeView?.let { view ->
+                                if (view.isControllerFullyVisible) view.hideController() else view.showController()
                             }
-
-                            override fun onLongPress(event: MotionEvent) {
-                                if (event.x >= width / 2f) holdFastForward = true
+                        },
+                        onBrightnessChanged = { level ->
+                            gestureBrightness = level
+                            currentActivity?.window?.let { window ->
+                                window.attributes = window.attributes.apply { screenBrightness = level }
                             }
+                        },
+                        onResizeModeChanged = { mode -> currentOnResizeModeChange(mode) },
+                        onFeedback = { message, direction ->
+                            gestureFeedback = message
+                            seekDirection = direction
+                            seekCueToken++
+                        },
+                        onHoldToSpeed = { active ->
+                            holdFastForward = active
+                            gestureFeedback = if (active) "2x" else null
+                            seekDirection = if (active) 1 else 0
+                            seekCueToken++
                         }
                     )
-
-                    setOnTouchListener { _, event ->
-                        if (currentTouchLocked) return@setOnTouchListener true
-                        gestures.onTouchEvent(event)
-                        if (event.actionMasked == MotionEvent.ACTION_UP ||
-                            event.actionMasked == MotionEvent.ACTION_CANCEL
-                        ) {
-                            holdFastForward = false
-                        }
-                        false
+                    nativeGestures = gestures
+                    gesturesRef.set(gestures)
+                    videoSurfaceView?.setOnTouchListener { surface, event ->
+                        gestures.onTouch(surface, event)
                     }
 
                     player = exoPlayer
                     useController = true
+                    setKeepContentOnPlayerReset(true)
                     keepScreenOn = true
                     setShowSubtitleButton(false)
                     setShowRewindButton(true)
@@ -1297,14 +2028,20 @@ private fun VideoPlayer(
                     controllerHideOnTouch = true
                     setControllerVisibilityListener(
                         PlayerView.ControllerVisibilityListener { visibility ->
-                            val visible = visibility == View.VISIBLE && isControllerFullyVisible
+                            val visible = visibility == View.VISIBLE && isControllerFullyVisible &&
+                                owner.isActive && !currentTouchLocked && !currentInPip
                             nativeControlsVisible = visible
-                            currentOnControlsVisible(visible)
+                            if (owner.isActive) currentOnControlsVisible(visible)
                         }
                     )
                 }
+                frame
             },
-            update = { view ->
+            update = { frame ->
+                val view = frame.playerView
+                if (touchLocked || controlsLocked || inPip || !playbackActive) nativeGestures?.cancel()
+                owner.setInputLocked(touchLocked)
+                frame.bind(exoPlayer, touchLocked, controlsLocked, inPip, playbackActive)
                 view.subtitleView?.apply {
                     setApplyEmbeddedStyles(false)
                     setFractionalTextSize(0.0533f * subtitlePreferences.scale)
@@ -1314,23 +2051,39 @@ private fun VideoPlayer(
                         android.graphics.Color.BLACK, null))
                 }
                 view.setControllerAnimationEnabled(!inPip)
-                view.useController = !inPip && !touchLocked
-                view.setControlsLocked((controlsLocked || touchLocked) && !inPip)
-                if (inPip || touchLocked) view.hideController()
                 view.setSkipIntervals(skipIntervals)
                 view.setActiveSkip(activeSkip?.takeUnless { "${it.type}:${it.startSeconds}" in skippedSegments })
-                view.onOptions = { onPlaybackOptions?.invoke() }
-                view.onSubtitles = { onPlaybackSubtitles?.invoke() }
+                view.onOptions = {
+                    if (owner.isActive && !currentTouchLocked && !currentControlsLocked) onPlaybackOptions?.invoke()
+                }
+                view.onSubtitles = {
+                    if (owner.isActive && !currentTouchLocked && !currentControlsLocked) onPlaybackSubtitles?.invoke()
+                }
+                view.onPreviousEpisode = {
+                    if (!owner.isActive || currentTouchLocked || currentControlsLocked) true else currentOnPreviousEpisode()
+                }
+                view.onNextEpisode = {
+                    if (!owner.isActive || currentTouchLocked || currentControlsLocked) true else currentOnNextEpisode()
+                }
+                view.resizeMode = when (resizeMode) {
+                    PlayerResizeMode.FILL.value -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    PlayerResizeMode.STRETCH.value -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    PlayerResizeMode.ZOOM.value -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+                val zoomScale = if (resizeMode == PlayerResizeMode.ZOOM.value) 1.2f else 1f
+                view.videoSurfaceView?.apply { scaleX = zoomScale; scaleY = zoomScale }
                 view.findViewById<View>(R.id.playback_subtitles)?.visibility =
                     if (onPlaybackSubtitles == null) View.GONE else View.VISIBLE
                 view.findViewById<View>(R.id.playback_options)?.visibility =
                     if (onPlaybackOptions == null) View.GONE else View.VISIBLE
                 view.onSeek = { direction ->
                     seekDirection = direction
+                    gestureFeedback = "${if (direction > 0) "+" else "−"}${seekIntervalSeconds}s"
                     seekCueToken++
                 }
                 view.onSkipSegment = {
-                    val interval = activeSkip
+                    val interval = activeSkip?.takeIf { owner.isActive && !currentTouchLocked && !currentControlsLocked }
                     if (interval != null) {
                         skippedSegments = skippedSegments + "${interval.type}:${interval.startSeconds}"
                         exoPlayer.seekTo((interval.endSeconds * 1000).toLong())
@@ -1339,11 +2092,22 @@ private fun VideoPlayer(
                     interval != null
                 }
             },
+            onRelease = { frame ->
+                val view = frame.playerView
+                view.videoSurfaceView?.setOnTouchListener(null)
+                if (playerViewRef.compareAndSet(view, null)) {
+                    gesturesRef.getAndSet(null)?.dispose()
+                    view.player = null
+                }
+                if (nativeView === view) nativeView = null
+            },
             modifier = Modifier.fillMaxSize()
-        )
+            )
+        }
 
         AnimatedVisibility(
-            visible = !inPip && nativeControlsVisible && skipIntervals.isNotEmpty(),
+            visible = playbackActive && !inPip && !touchLocked && !controlsLocked &&
+                nativeControlsVisible && skipIntervals.isNotEmpty(),
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(150)),
             modifier = Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 96.dp)
@@ -1361,11 +2125,14 @@ private fun VideoPlayer(
             }
         }
 
-        activeSkip?.takeUnless { context.isTelevision() || inPip || nativeControlsVisible }?.let { interval ->
+        activeSkip?.takeUnless {
+            context.isTelevision() || inPip || touchLocked || controlsLocked || !playbackActive || nativeControlsVisible
+        }?.let { interval ->
             val skipKey = "${interval.type}:${interval.startSeconds}"
             if (skipKey !in skippedSegments) {
                 Button(
                     onClick = {
+                        if (!owner.isActive || currentTouchLocked || currentControlsLocked) return@Button
                         skippedSegments = skippedSegments + skipKey
                         exoPlayer.seekTo((interval.endSeconds * 1000).toLong())
                         activeSkip = null
@@ -1379,7 +2146,7 @@ private fun VideoPlayer(
             }
         }
 
-        if (holdFastForward || seekDirection != 0) {
+        if (!gestureFeedback.isNullOrBlank() || holdFastForward || seekDirection != 0) {
             Surface(
                 modifier = Modifier
                     .align(
@@ -1395,13 +2162,34 @@ private fun VideoPlayer(
                 contentColor = Color.White
             ) {
                 Text(
-                    text = if (holdFastForward) "2x" else {
-                        val seconds = if (context.isTelevision()) 10 else 5
-                        if (seekDirection > 0) "+$seconds sec" else "-$seconds sec"
-                    },
+                    text = gestureFeedback ?: if (holdFastForward) "2x" else
+                        "${if (seekDirection > 0) "+" else "−"}${seekIntervalSeconds}s",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
                 )
+            }
+        }
+
+        if (showPlaybackStats && !inPip) {
+            val positionMs = remember(exoPlayer, statsTick) { exoPlayer.currentPosition }
+            val bufferedPositionMs = remember(exoPlayer, statsTick) { exoPlayer.bufferedPosition }
+            val format = exoPlayer.videoFormat
+            val resolution = format?.takeIf { it.width > 0 && it.height > 0 }
+                ?.let { "${it.width} × ${it.height}" } ?: "Video format unavailable"
+            val bitrate = format?.bitrate?.takeIf { it > 0 }?.let { " · ${it / 1000} kb/s" }.orEmpty()
+            Surface(
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(16.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = Color.Black.copy(alpha = 0.72f)
+            ) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text("Playback statistics", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    Text(resolution + bitrate, color = Color.White.copy(alpha = 0.82f))
+                    Text("Position ${seekPositionLabel(positionMs)} · Buffered ${seekPositionLabel(bufferedPositionMs)}",
+                        color = Color.White.copy(alpha = 0.82f))
+                    Text("${if (exoPlayer.isPlaying) "Playing" else "Paused"} · ${sources.kind} · ${sources.provider.orEmpty()}",
+                        color = Color.White.copy(alpha = 0.82f))
+                }
             }
         }
     }
@@ -1463,10 +2251,6 @@ private data class VideoQualityOption(
 ) {
     val label: String get() = "${height}p"
 }
-
-private const val SEEK_STEP_MS = 5_000L
-private const val SEEK_CUE_DURATION_MS = 700L
-private const val FAST_FORWARD_SPEED = 2f
 
 private fun applyAudioSelection(player: ExoPlayer, audio: AudioPreference?) {
     if (audio == null) return
@@ -1749,6 +2533,17 @@ private fun markEpisodeFinished(container: AppContainer, anime: Anime, episode: 
 private fun speedLabel(speed: Float): String =
     if (speed == speed.toInt().toFloat()) "${speed.toInt()}x" else "${speed}x"
 
+private fun audioSyncLabel(offsetMs: Int): String = when {
+    offsetMs == 0 -> "0 ms"
+    offsetMs > 0 -> "+${offsetMs} ms"
+    else -> "−${-offsetMs} ms"
+}
+
+private fun seekPositionLabel(positionMs: Long): String {
+    val seconds = (positionMs.coerceAtLeast(0) / 1000)
+    return "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
 private fun skipTime(seconds: Double): String {
     val total = seconds.toLong().coerceAtLeast(0)
     return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
@@ -1772,7 +2567,3 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
-
-private const val PLAYER_USER_AGENT =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-        "(KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36"

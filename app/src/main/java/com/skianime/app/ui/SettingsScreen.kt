@@ -50,8 +50,12 @@ import com.skianime.app.data.InstallResult
 import com.skianime.app.data.ThemeMode
 import com.skianime.app.data.UiStyle
 import com.skianime.app.data.UpdateInfo
+import com.skianime.app.data.readWatchBackup
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -70,6 +74,10 @@ fun SettingsScreen(
     val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
     val autoplayNextEpisode by container.settings.autoplayNextEpisode.collectAsStateWithLifecycle()
     val playbackSpeed by container.settings.playbackSpeed.collectAsStateWithLifecycle()
+    val seekInterval by container.settings.seekIntervalSeconds.collectAsStateWithLifecycle()
+    val autoplayCountdown by container.settings.autoplayCountdownSeconds.collectAsStateWithLifecycle()
+    val stopAtEpisodeEnd by container.settings.stopAtEpisodeEnd.collectAsStateWithLifecycle()
+    val playerGestures by container.settings.playerGestures.collectAsStateWithLifecycle()
     val downloadFolderUri by container.settings.downloadFolderUri.collectAsStateWithLifecycle()
     val downloads by container.downloads.entries.collectAsStateWithLifecycle()
     val cacheMb by container.settings.playbackCacheMb.collectAsStateWithLifecycle()
@@ -85,6 +93,7 @@ fun SettingsScreen(
     var updateDownloading by remember { mutableStateOf(false) }
     var updateProgress by remember { mutableIntStateOf(0) }
     var backupStatus by remember { mutableStateOf<String?>(null) }
+    var backupBusy by remember { mutableStateOf(false) }
     var crashReport by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -93,17 +102,23 @@ fun SettingsScreen(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (backupBusy) return@rememberLauncherForActivityResult
+        backupBusy = true
+        backupStatus = null
         scope.launch {
-            runCatching {
+            try {
                 withContext(Dispatchers.IO) {
                     val writer = context.contentResolver.openOutputStream(uri)?.bufferedWriter()
                         ?: error("Could not open that file")
                     writer.use { it.write(container.watch.export()) }
                 }
-            }.onSuccess {
                 backupStatus = "Watch data exported."
-            }.onFailure {
-                backupStatus = "Export failed: ${it.message}"
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                backupStatus = "Export failed: ${err.message ?: "Could not write that file."}"
+            } finally {
+                backupBusy = false
             }
         }
     }
@@ -112,18 +127,25 @@ fun SettingsScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (backupBusy) return@rememberLauncherForActivityResult
+        backupBusy = true
+        backupStatus = null
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()
-                        ?.use { it.readText() }
+            try {
+                val restored = withContext(Dispatchers.IO) {
+                    val job = currentCoroutineContext()
+                    val raw = context.contentResolver.openInputStream(uri)
+                        ?.use { readWatchBackup(it) { job.ensureActive() } }
                         ?: error("Could not read that file")
-                    container.watch.import(raw)
+                    container.watch.import(raw) { job.ensureActive() }
                 }
-            }.onSuccess { restored ->
                 backupStatus = "Restored $restored watch data entries."
-            }.onFailure {
-                backupStatus = "Import failed: ${it.message}"
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                backupStatus = "Import failed: ${err.message ?: "Could not read that file."}"
+            } finally {
+                backupBusy = false
             }
         }
     }
@@ -171,15 +193,19 @@ fun SettingsScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             crashReport?.let { report ->
-                SettingsSection("Last crash") {
+                SettingsSection("Last app exit") {
                     Text(report, style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = {
                         context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText("skianime crash report", report))
-                    }) { Text("Copy crash report") }
+                            .setPrimaryClip(ClipData.newPlainText("skianime app exit report", report))
+                    }) { Text("Copy report") }
                     TextButton(onClick = {
-                        runCatching { container.diagnostics.clearReport() }
-                        crashReport = null
+                        try {
+                            container.diagnostics.clearReport()
+                            crashReport = null
+                        } catch (err: java.io.IOException) {
+                            backupStatus = "Could not dismiss report: ${err.message}"
+                        }
                     }) { Text("Dismiss report") }
                 }
             }
@@ -254,9 +280,83 @@ fun SettingsScreen(
                 )
                 PreferenceSwitch(
                     title = "Autoplay next episode",
-                    description = "Play the next episode after a short countdown when it finishes.",
+                    description = "Play the next episode after the selected countdown.",
                     checked = autoplayNextEpisode,
                     onCheckedChange = container.settings::setAutoplayNextEpisode
+                )
+                PreferenceSwitch(
+                    title = "Stop at episode end",
+                    description = "Keep the end screen open instead of starting another episode.",
+                    checked = stopAtEpisodeEnd,
+                    onCheckedChange = container.settings::setStopAtEpisodeEnd
+                )
+                Text("Autoplay countdown", style = MaterialTheme.typography.labelLarge)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf(3, 5, 10, 15, 30).forEachIndexed { index, seconds ->
+                        SegmentedButton(
+                            selected = autoplayCountdown == seconds,
+                            onClick = { container.settings.setAutoplayCountdownSeconds(seconds) },
+                            shape = SegmentedButtonDefaults.itemShape(index, 5)
+                        ) { Text("${seconds}s") }
+                    }
+                }
+                Text("Double-tap and remote seek", style = MaterialTheme.typography.labelLarge)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf(5, 10, 15, 30).forEachIndexed { index, seconds ->
+                        SegmentedButton(
+                            selected = seekInterval == seconds,
+                            onClick = { container.settings.setSeekIntervalSeconds(seconds) },
+                            shape = SegmentedButtonDefaults.itemShape(index, 4)
+                        ) { Text("${seconds}s") }
+                    }
+                }
+                PreferenceSwitch(
+                    title = "Brightness swipe",
+                    description = "Swipe vertically on the left half of the video.",
+                    checked = playerGestures.brightness,
+                    onCheckedChange = {
+                        container.settings.setPlayerGestures(playerGestures.copy(brightness = it))
+                    }
+                )
+                PreferenceSwitch(
+                    title = "Volume swipe",
+                    description = "Swipe vertically on the right half of the video.",
+                    checked = playerGestures.volume,
+                    onCheckedChange = {
+                        container.settings.setPlayerGestures(playerGestures.copy(volume = it))
+                    }
+                )
+                PreferenceSwitch(
+                    title = "Swipe to seek",
+                    description = "Swipe horizontally across the video to seek.",
+                    checked = playerGestures.swipeSeek,
+                    onCheckedChange = {
+                        container.settings.setPlayerGestures(playerGestures.copy(swipeSeek = it))
+                    }
+                )
+                PreferenceSwitch(
+                    title = "Double-tap to seek",
+                    description = "Tap either side of the video twice to seek.",
+                    checked = playerGestures.doubleTapSeek,
+                    onCheckedChange = {
+                        container.settings.setPlayerGestures(playerGestures.copy(doubleTapSeek = it))
+                    }
+                )
+                PreferenceSwitch(
+                    title = "Hold for 2x speed",
+                    description = "Hold the right side of the video for temporary 2x playback.",
+                    checked = playerGestures.holdToSpeed,
+                    onCheckedChange = {
+                        container.settings.setPlayerGestures(playerGestures.copy(holdToSpeed = it))
+                    }
+                )
+                PreferenceSwitch(
+                    title = "Pinch to zoom",
+                    description = "Pinch to switch between Fit and Zoom.",
+                    checked = playerGestures.pinchToZoom,
+                    onCheckedChange = {
+                        container.settings.setPlayerGestures(playerGestures.copy(pinchToZoom = it))
+                    }
                 )
                 Text("Default playback speed", style = MaterialTheme.typography.labelLarge)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -470,10 +570,12 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { exportBackup.launch("skianime-watch.json") },
+                        enabled = !backupBusy,
                         modifier = Modifier.weight(1f)
                     ) { Text("Export") }
                     OutlinedButton(
                         onClick = { importBackup.launch(arrayOf("application/json", "*/*")) },
+                        enabled = !backupBusy,
                         modifier = Modifier.weight(1f)
                     ) { Text("Import") }
                 }

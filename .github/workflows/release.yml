@@ -4,11 +4,28 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish after explicit user approval and human review of device checks
+        type: boolean
+        required: true
+        default: false
+      confirm_tag:
+        description: For publishing, select an existing version tag and repeat its exact name
+        type: string
+        required: false
+        default: ''
+      device_check_evidence:
+        description: Link to phone/TV results for this commit; CI cannot verify physical checks
+        type: string
+        required: false
+        default: ''
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
+
+env:
+  SKIANIME_RUN_LIVE_PROBES: 'false'
 
 concurrency:
   group: android-release-${{ github.ref }}
@@ -19,12 +36,36 @@ jobs:
     name: Build and verify APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - uses: actions/checkout@v5
+
+      - name: Validate publishing request
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+        env:
+          CONFIRM_TAG: ${{ inputs.confirm_tag }}
+          DEVICE_CHECK_EVIDENCE: ${{ inputs.device_check_evidence }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ] || [[ "$GITHUB_REF_NAME" != v* ]]; then
+            echo "Publishing requires dispatching this workflow on an existing version tag."
+            exit 1
+          fi
+          if [ "$CONFIRM_TAG" != "$GITHUB_REF_NAME" ]; then
+            echo "confirm_tag must exactly match the selected version tag."
+            exit 1
+          fi
+          if [[ ! "$DEVICE_CHECK_EVIDENCE" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "Publishing requires an HTTPS link to phone and TV check results for human review."
+            exit 1
+          fi
+          printf 'Publishing requested for %s (%s).\n\nDevice-check evidence, requiring human review: %s\n\nCI does not establish that physical phone or TV checks passed.\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" "$DEVICE_CHECK_EVIDENCE" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-node@v4
         with:
@@ -33,6 +74,12 @@ jobs:
       - name: Test source server and encrypted pairing
         working-directory: source-server
         run: npm test
+
+      - name: Test Cloudflare relay with local fixtures
+        run: node --experimental-strip-types --test cloudflare-proxy/test/*.test.mjs
+
+      - name: Test performance gate with synthetic reports
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
       - uses: actions/setup-java@v5
         with:
@@ -57,8 +104,8 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Run regression tests
-        run: ./gradlew :app:testReleaseUnitTest --no-daemon --stacktrace
+      - name: Run deterministic Android tests and lint
+        run: ./gradlew :app:testReleaseUnitTest :app:lintRelease --no-daemon --stacktrace
 
       - name: Upload test reports
         if: always()
@@ -68,6 +115,7 @@ jobs:
           path: |
             app/build/reports/tests/testReleaseUnitTest/
             app/build/test-results/testReleaseUnitTest/
+            app/build/reports/lint-results-release.*
           if-no-files-found: ignore
 
       - name: Enable emulator acceleration
@@ -165,11 +213,39 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: skianime-universal-release
-          path: app/build/outputs/apk/release/*.apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/release/SHA256SUMS.txt
           if-no-files-found: error
 
+  publish:
+    name: Publish approved release
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true && startsWith(github.ref, 'refs/tags/v') && inputs.confirm_tag == github.ref_name
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Required reviewers and prevention of self-review must be configured in repository Settings.
+    environment:
+      name: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download verified APK and checksum from this run
+        uses: actions/download-artifact@v5
+        with:
+          name: skianime-universal-release
+          path: app/build/outputs/apk/release
+
+      - name: Verify artifact checksum
+        working-directory: app/build/outputs/apk/release
+        run: sha256sum -c SHA256SUMS.txt
+
       - name: Publish GitHub release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}

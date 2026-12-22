@@ -35,6 +35,8 @@ class MainActivity : ComponentActivity() {
         private set
     private var pipPlayer: Player? = null
     private var enteredPip = false
+    private var resumePlayerOnStart = false
+    private var receiverRegistered = false
     private val pipListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) { updatePip() }
     }
@@ -55,6 +57,7 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermission()
         ContextCompat.registerReceiver(this, pipReceiver,
             IntentFilter().apply { addAction(PIP_PLAY); addAction(PIP_PAUSE) }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        receiverRegistered = true
 
         val container = (application as SkianimeApp).container
         handleAccountCallback(intent)
@@ -71,8 +74,13 @@ class MainActivity : ComponentActivity() {
     fun attachPipPlayer(player: Player?) {
         pipPlayer?.removeListener(pipListener)
         pipPlayer = player
+        if (player == null) resumePlayerOnStart = false
         player?.addListener(pipListener)
         updatePip()
+    }
+
+    fun detachPipPlayer(player: Player) {
+        if (pipPlayer === player) attachPipPlayer(null)
     }
 
     private fun supportsPip(): Boolean = Build.VERSION.SDK_INT >= 26 && !isTelevision() &&
@@ -98,32 +106,60 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT !in 26..30 || !supportsPip() || pipPlayer?.playWhenReady != true) return
+        if (Build.VERSION.SDK_INT !in 26..30 || !supportsPip()) return
+        val player = pipPlayer ?: return
+        if (!player.playWhenReady || player.playbackState == Player.STATE_ENDED) return
         try { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
-        catch (_: IllegalStateException) { pipPlayer?.pause() }
+        catch (_: IllegalStateException) { player.pause() }
+        catch (_: IllegalArgumentException) { player.pause() }
     }
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(inPip, newConfig)
         pipMode = inPip
-        if (inPip) enteredPip = true
+        if (inPip) {
+            enteredPip = true
+            val resumePlayer = resumePlayerOnStart
+            resumePlayerOnStart = false
+            if (resumePlayer) pipPlayer?.play()
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        if (!isInPictureInPictureMode) enteredPip = false
+        if (!isInPictureInPictureMode) {
+            enteredPip = false
+            pipMode = false
+        }
     }
 
     override fun onStop() {
         super.onStop()
-        if (isChangingConfigurations) return
-        pipPlayer?.pause()
+        if (isChangingConfigurations || isInPictureInPictureMode || pipMode) return
+        val player = pipPlayer
+        resumePlayerOnStart = player?.playWhenReady == true && player.playbackState != Player.STATE_ENDED
+        player?.pause()
         if (enteredPip) finish()
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (!isInPictureInPictureMode && resumePlayerOnStart) {
+            resumePlayerOnStart = false
+            pipPlayer?.play()
+        }
+    }
+
     override fun onDestroy() {
-        unregisterReceiver(pipReceiver)
-        attachPipPlayer(null)
+        if (receiverRegistered) {
+            unregisterReceiver(pipReceiver)
+            receiverRegistered = false
+        }
+        pipPlayer?.removeListener(pipListener)
+        pipPlayer = null
+        pipMode = false
+        enteredPip = false
+        resumePlayerOnStart = false
         super.onDestroy()
     }
 

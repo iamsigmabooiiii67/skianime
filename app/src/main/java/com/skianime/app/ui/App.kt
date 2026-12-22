@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -33,16 +34,24 @@ import com.skianime.app.data.playableDownload
 import com.skianime.app.isTelevision
 import com.skianime.app.ui.theme.AppMotion
 
+internal fun isPlaybackRoute(route: String?): Boolean =
+    route?.startsWith("player/") == true || route?.startsWith("offline/") == true
+
 @Composable
 fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallback: Int = 0) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
     val showBar = isTopLevelRoute(route)
+    if (isPlaybackRoute(route)) PlayerWindowEffects()
     var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     val sleepTimer = remember { PlaybackSleepTimer() }
+    val relayUrl by container.settings.playbackRelayUrl.collectAsStateWithLifecycle()
+    val relayToken by container.settings.playbackRelayToken.collectAsStateWithLifecycle()
+    val episodeHandoff = remember(relayUrl, relayToken) { EpisodeHandoff() }
     LaunchedEffect(route) {
-        if (route != null && !route.startsWith("player/") && !route.startsWith("offline/")) sleepTimer.clear()
+        if (route?.startsWith("player/") != true) episodeHandoff.clear()
+        if (route != null && !isPlaybackRoute(route)) sleepTimer.clear()
     }
 
     fun playRoute(id: Int, episode: Int): String {
@@ -194,12 +203,14 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                     val id = entry.arguments?.getInt("id") ?: 0
                     PlayerScreen(
                         container = container,
+                        handoff = episodeHandoff,
                         sleepTimer = sleepTimer,
                         animeId = id,
                         episode = entry.arguments?.getInt("ep") ?: 1,
                         onBack = { navController.popBackStack() },
-                        onNextEpisode = { next ->
-                            navController.navigate(playRoute(id, next)) {
+                        onNextEpisode = { next, offlineDownloadId ->
+                            val route = offlineDownloadId?.let { "offline/$it" } ?: "player/$id/$next"
+                            navController.navigate(route) {
                                 popUpTo("player/{id}/{ep}") { inclusive = true }
                             }
                         }

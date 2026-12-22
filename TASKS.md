@@ -4,6 +4,32 @@
 
 Check the user's phone with `adb devices -l`, build the candidate in GitHub Actions, verify its signature and install it with `adb install -r` over the existing app. Test the candidate on the phone through ADB. Record the Actions run, APK hash, phone model and test results. Hold publication until the phone checks pass and the user approves the release.
 
+## v0.9.28 advanced video player
+
+The boxes below record feature implementation, not release readiness. The 2026-12-22 assessment found playback-event, screen-lock, session-lifecycle and relay defects in the uncommitted candidate. [plan.md](plan.md#current-priority-assessment-and-stabilization) tracks the ten-agent fixes and their actual verification. No Actions run or physical-device result from v0.9.27 verifies v0.9.28.
+
+- [x] Add configurable brightness, volume, seek, double-tap, hold-to-2x and pinch gestures with visual feedback and screen-lock protection.
+- [x] Add previous/next episode controls, a scrollable episode selector, D-pad navigation and per-anime playback settings.
+- [x] Add picture-size modes, audio synchronization, sleep-timer remaining time, stop-at-end, autoplay countdown settings and playback statistics.
+- [x] Add source availability checks, progress-preserving episode handoff, bounded next-episode preloading and interrupted-stream recovery.
+- [x] Add MediaSession transport controls and preserve offline playback parity.
+- [ ] Run the preview and regression workflows on the Phase 2 commit.
+- [ ] Install the verified preview over the Galaxy S24+ installation and record playback, PiP, download and settings checks.
+- [ ] Obtain release approval, publish v0.9.28 through the release workflow and verify the APK checksum and signer.
+
+### Stabilization gates
+
+- [x] Record the full assessment and acceptance criteria in `plan.md`, preserving the existing roadmap.
+- [x] Start ten implementation agents with separate file ownership; keep existing uncommitted work.
+- [x] Review and integrate fixes from all ten agents and their regression tests.
+- [x] Record deterministic local checks: 92 backend tests, 94 Cloudflare tests and 31 Python tests passed; strict relay TypeScript and static checks passed. Android tests remain unexecuted locally.
+- [ ] Obtain authorization to commit/push a preview candidate, then pass Android compilation, regression, lint and UI checks in Actions.
+- [ ] Verify first-frame/tracks/errors/completion, screen lock, episode transitions, Bluetooth controls, PiP and cancellation on the current APK.
+- [ ] Check connected Galaxy S24+ and physical Android TV playback, offline autoplay/downloads, theme contrast and D-pad navigation.
+- [ ] Confirm managed-token provisioning and provider coverage on staging before any production migration.
+
+The user approved committing/pushing the preview branch and Actions builds on 2026-12-22. The connected Galaxy S24+ still has v0.9.27 (36). Home, Catalogue, details and light/dark Glass screenshots were inspected as a baseline; dark mode was restored. A misleading cached-process low-memory "Last crash" card led to a diagnostics fix and tests. None of these observations verifies the new v0.9.28 code, and release/deployment approval has not been given.
+
 ## v0.9.27 reliability and offline playback
 
 The user approved release on 2026-12-14 after testing the Phase 1 preview. The only Android change since the tested build is the version bump to 0.9.27 (36).

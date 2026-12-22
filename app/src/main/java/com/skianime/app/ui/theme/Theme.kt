@@ -9,6 +9,7 @@ import android.os.Process
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -142,7 +143,7 @@ private val GlassLightColors = lightColorScheme(
     surface = Color(0xFFFFF7F9),
     onSurface = Color(0xFF23191C),
     surfaceVariant = Color(0xBFF3DDE2),
-    onSurfaceVariant = Color(0xFF857378),
+    onSurfaceVariant = Color(0xFF625056),
     surfaceContainerLowest = Color(0xD9FFFFFF),
     surfaceContainerLow = Color(0xE6FFF0F3),
     surfaceContainer = Color(0xD9FCEAEE),
@@ -155,6 +156,11 @@ private val GlassLightColors = lightColorScheme(
 )
 
 val LocalUiStyle = compositionLocalOf { UiStyle.SOLID }
+
+internal fun appColorScheme(darkTheme: Boolean, glass: Boolean): ColorScheme = when {
+    darkTheme -> if (glass) GlassDarkColors else DarkColors
+    else -> if (glass) GlassLightColors else LightColors
+}
 
 object AppMotion {
     const val FastMs = 160
@@ -227,9 +233,7 @@ fun SkianimeTheme(
             )
         }
 
-        darkTheme -> if (useGlassScheme) GlassDarkColors else DarkColors
-
-        else -> if (useGlassScheme) GlassLightColors else LightColors
+        else -> appColorScheme(darkTheme, useGlassScheme)
     }
 
     val view = LocalView.current
