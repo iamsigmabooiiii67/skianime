@@ -20,7 +20,10 @@ internal class PlaybackEventListener(
     private val onFinished: () -> Unit,
     private val onError: (String, Long) -> Unit,
     private val onReduceQuality: () -> Unit,
-    private val onIsPlaying: (Boolean) -> Unit
+    private val onIsPlaying: (Boolean) -> Unit,
+    private val onPhase: (PlaybackPhase) -> Unit = {},
+    private val onPositionChanged: () -> Unit = {},
+    private val onPause: () -> Unit = {}
 ) : AnalyticsListener {
     private val window = Timeline.Window()
 
@@ -32,18 +35,53 @@ internal class PlaybackEventListener(
 
     override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
         val id = acceptedItem(eventTime) ?: return
-        if (items.firstFrame(id)) onStarted()
+        if (!items.firstFrame(id)) return
+        items.health.rendered(eventTime.realtimeMs)
+        updatePhase(eventTime)
+        onStarted()
+    }
+
+    override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+        acceptedItem(eventTime) ?: return
+        items.health.dropped(droppedFrames)
+    }
+
+    override fun onPositionDiscontinuity(
+        eventTime: AnalyticsListener.EventTime,
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int
+    ) {
+        val id = acceptedItem(eventTime) ?: return
+        if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+            items.seek(id, eventTime.realtimeMs, player.playbackState == Player.STATE_BUFFERING)
+            updatePhase(eventTime)
+        }
+        onPositionChanged()
+    }
+
+    override fun onPlayWhenReadyChanged(eventTime: AnalyticsListener.EventTime, playWhenReady: Boolean, reason: Int) {
+        acceptedItem(eventTime) ?: return
+        updatePhase(eventTime)
+        if (!playWhenReady && items.renderedFrame && player.playbackState != Player.STATE_ENDED) onPause()
+    }
+
+    override fun onPlaybackSuppressionReasonChanged(eventTime: AnalyticsListener.EventTime, playbackSuppressionReason: Int) {
+        acceptedItem(eventTime) ?: return
+        updatePhase(eventTime)
     }
 
     override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) {
         val id = acceptedItem(eventTime) ?: return
-        if (items.fail(id)) onError(error.message ?: "Playback failed", player.currentPosition)
+        if (items.fail(id)) fail(error.message ?: "Playback failed")
     }
 
     override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
         val id = acceptedItem(eventTime) ?: return
         if (state == Player.STATE_READY) validateVideo(id, player.currentTracks, state)
-        if (state == Player.STATE_BUFFERING && automaticQuality() && items.reduceQuality(id, eventTime.realtimeMs)) {
+        if (!items.accepts(id)) return
+        val phase = updatePhase(eventTime, state)
+        if (phase == PlaybackPhase.BUFFERING && automaticQuality() && items.reduceQuality(id, eventTime.realtimeMs)) {
             onReduceQuality()
         }
         if (state == Player.STATE_ENDED && items.finish(id)) onFinished()
@@ -56,9 +94,19 @@ internal class PlaybackEventListener(
     fun checkStall(now: Long, relayed: Boolean) {
         if (!isCurrentRequest()) return
         val id = player.currentMediaItem?.mediaId
-        if (items.stalled(id, now, player.playbackState, player.playWhenReady, relayed)) {
-            onError("Stream stalled", player.currentPosition)
+        val wantsPlayback = player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        if (items.stalled(id, now, player.playbackState, wantsPlayback, relayed)) {
+            fail("Stream stalled")
         }
+    }
+
+    private fun updatePhase(time: AnalyticsListener.EventTime, state: Int = player.playbackState): PlaybackPhase =
+        items.health.update(time.realtimeMs, state, player.playWhenReady,
+            player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE).also(onPhase)
+
+    private fun fail(message: String) {
+        onPhase(PlaybackPhase.FAILED)
+        onError(message, player.currentPosition)
     }
 
     private fun acceptedItem(eventTime: AnalyticsListener.EventTime): String? {
@@ -72,6 +120,6 @@ internal class PlaybackEventListener(
     private fun validateVideo(id: String, tracks: Tracks, state: Int) {
         if (state != Player.STATE_READY || tracks.groups.isEmpty()) return
         if (tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }) return
-        if (items.fail(id)) onError("Stream has no video track", player.currentPosition)
+        if (items.fail(id)) fail("Stream has no video track")
     }
 }

@@ -5,13 +5,16 @@ import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
+import com.skianime.app.DeviceProfile
 import com.skianime.app.data.EpisodeSources
 import java.util.UUID
 
@@ -20,11 +23,12 @@ internal fun createPlaybackPlayer(
     context: Context,
     renderers: RenderersFactory,
     seekIntervalSeconds: Int,
-    constrained: Boolean
+    device: DeviceProfile,
+    offline: Boolean = false
 ): ExoPlayer = ExoPlayer.Builder(context, renderers)
     .setSeekBackIncrementMs(seekIntervalSeconds.coerceIn(5, 30) * 1000L)
     .setSeekForwardIncrementMs(seekIntervalSeconds.coerceIn(5, 30) * 1000L)
-    .setLoadControl(playbackLoadControl(constrained))
+    .setLoadControl(playbackLoadControl(device, offline))
     .setAudioAttributes(
         AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
         true
@@ -32,12 +36,18 @@ internal fun createPlaybackPlayer(
     .setHandleAudioBecomingNoisy(true)
     .build()
     .apply {
-        setWakeMode(C.WAKE_MODE_NETWORK)
-        trackSelectionParameters = trackSelectionParameters.buildUpon()
-            .setMaxVideoBitrate(if (constrained) 2_500_000 else 5_000_000)
-            .apply { if (constrained) setMaxVideoSize(1280, 720) }
-            .build()
+        setWakeMode(if (offline) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK)
+        if (!offline) trackSelectionParameters = trackSelectionParameters.withVideoBudget(device)
     }
+
+@OptIn(UnstableApi::class)
+internal fun TrackSelectionParameters.withVideoBudget(device: DeviceProfile): TrackSelectionParameters =
+    buildUpon().apply {
+        clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+        setMaxVideoBitrate(if (device.constrained) 2_500_000 else 5_000_000)
+        if (device.constrained) setMaxVideoSize(1280, 720) else clearVideoSizeConstraints()
+        if (device.compact) setPreferredVideoMimeType(MimeTypes.VIDEO_H264)
+    }.build()
 
 internal data class PlaybackResumePoint(
     val sources: EpisodeSources,

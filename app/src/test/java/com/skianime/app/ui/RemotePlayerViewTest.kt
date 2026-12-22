@@ -191,6 +191,33 @@ class RemotePlayerViewTest {
     }
 
     @Test
+    fun remoteCanOpenSpeedReturnToItAndSkipHiddenShortcuts() {
+        var clicks = 0
+        view.onSpeed = { clicks++ }
+        view.setSpeedShortcut(1.75f, true)
+        view.setSeekSeconds(30)
+        assertEquals("30", view.findViewById<android.widget.TextView>(R.id.seek_forward_amount).text.toString())
+        assertTrue(view.findViewById<View>(R.id.playback_options).requestFocus())
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(R.id.playback_speed, view.findFocus()?.id)
+        assertEquals("Playback speed, 1.75x", view.findFocus()?.contentDescription)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(1, clicks)
+        view.setControlsLocked(true)
+        view.requestFocus()
+        view.setControlsLocked(false)
+        assertEquals(R.id.playback_speed, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(androidx.media3.ui.R.id.exo_progress, view.findFocus()?.id)
+        view.setSpeedShortcut(1f, false)
+        view.setActiveSkip(SkipInterval("ed", 45.0, 65.0))
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(R.id.playback_subtitles, view.findFocus()?.id)
+    }
+
+    @Test
     fun nativeSeekButtonsKeepTheTenSecondIncrement() {
         assertTrue(view.findViewById<View>(androidx.media3.ui.R.id.exo_rew).performClick())
         verify(player).seekBack()
@@ -201,6 +228,7 @@ class RemotePlayerViewTest {
     @Test
     @Config(qualifiers = "land-hdpi")
     fun controlsStayInsideAShortLandscapeScreen() {
+        view.setSpeedShortcut(1.25f, true)
         view.showController()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
         view.measure(

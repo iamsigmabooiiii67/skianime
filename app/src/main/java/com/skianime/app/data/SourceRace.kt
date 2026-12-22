@@ -45,7 +45,8 @@ internal suspend fun firstSource(
     concurrency: Int = SourceLookupBudgets.DEFAULT_CONCURRENCY,
     allowEmbed: Boolean = true,
     staggerMs: Long = 0L,
-    overallTimeoutMs: Long = SourceLookupBudgets.OVERALL_MS
+    overallTimeoutMs: Long = SourceLookupBudgets.OVERALL_MS,
+    overlapServer: Boolean = false
 ): EpisodeSources = sourceResult(overallTimeoutMs) {
     supervisorScope {
         val queued = ArrayDeque(attempts)
@@ -55,7 +56,12 @@ internal suspend fun firstSource(
         var parallel = staggerMs <= 0L
 
         fun fillSlots() {
-            val limit = if (parallel) concurrency.coerceAtLeast(1) else 1
+            // The server can wait on its own providers while a TV runs one local resolver.
+            val limit = when {
+                !parallel -> 1
+                overlapServer && pending.any { it.first === attempts.first() } -> 2
+                else -> concurrency.coerceAtLeast(1)
+            }
             while (pending.size < limit && queued.isNotEmpty()) {
                 val attempt = queued.removeFirst()
                 pending += attempt to async { sourceResult(attempt.timeoutMs ?: timeoutMs, attempt.call) }

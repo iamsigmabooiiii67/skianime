@@ -6,4 +6,5 @@
     <string name="skip_ending">Skip ending</string>
     <string name="playback_options">Playback settings</string>
     <string name="playback_subtitles">Subtitles</string>
+    <string name="playback_speed">Playback speed, %1$s</string>
 </resources>

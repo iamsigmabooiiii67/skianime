@@ -9,6 +9,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId
+import com.skianime.app.DeviceProfile
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,8 +23,40 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], application = Application::class)
 class PlaybackBufferTest {
     @Test
+    fun tvRunningA32BitProcessStartsWithOneSecondAndLimitsTheAllocator() {
+        val device = DeviceProfile(tv = true, process64Bit = false, lowRam = false)
+        assertTrue(device.compact)
+        assertEquals("720p", device.sourceQuality(null))
+        assertEquals("480p", device.sourceQuality(480))
+        val control = playbackLoadControl(device)
+        control.onPrepared(PlayerId.UNSET)
+        assertFalse(control.shouldStartPlayback(parameters(999)))
+        assertTrue(control.shouldStartPlayback(parameters(1_000)))
+        assertFalse(control.shouldStartPlayback(parameters(3_999, rebuffering = true)))
+        assertTrue(control.shouldStartPlayback(parameters(4_000, rebuffering = true)))
+        assertTrue(control.shouldContinueLoading(parameters(6_000)))
+        repeat(8 * 1024 * 1024 / control.allocator.individualAllocationLength) { control.allocator.allocate() }
+        assertFalse(control.shouldContinueLoading(parameters(6_000)))
+        control.onReleased(PlayerId.UNSET)
+    }
+
+    @Test
+    fun lowRamAlsoUsesCompactModeAndLocalMediaHasAShorterStartThreshold() {
+        val phone = DeviceProfile(tv = false, process64Bit = true, lowRam = true)
+        assertTrue(phone.compact)
+        assertFalse(phone.copy(lowRam = false).constrained)
+        assertFalse(phone.copy(lowRam = false, process64Bit = false).compact)
+        val offline = playbackLoadControl(phone, offline = true)
+        offline.onPrepared(PlayerId.UNSET)
+        assertFalse(offline.shouldStartPlayback(parameters(499)))
+        assertTrue(offline.shouldStartPlayback(parameters(500)))
+        assertFalse(offline.shouldContinueLoading(parameters(15_000)))
+        offline.onReleased(PlayerId.UNSET)
+    }
+
+    @Test
     fun constrainedBufferStopsLoadingAtItsMemoryBudget() {
-        val control = playbackLoadControl(constrained = true)
+        val control = playbackLoadControl(DeviceProfile(tv = true, process64Bit = true, lowRam = false))
         control.onPrepared(PlayerId.UNSET)
 
         assertTrue(control.shouldContinueLoading(parameters(10_000)))
@@ -33,14 +67,14 @@ class PlaybackBufferTest {
 
     @Test
     fun largerDevicesCanBufferFurtherAndWaitAfterARebuffer() {
-        val control = playbackLoadControl(constrained = false)
+        val control = playbackLoadControl(DeviceProfile(tv = false, process64Bit = true, lowRam = false))
         control.onPrepared(PlayerId.UNSET)
 
         assertTrue(control.shouldContinueLoading(parameters(10_000)))
         assertTrue(control.shouldContinueLoading(parameters(60_000)))
         assertFalse(control.shouldContinueLoading(parameters(90_000)))
-        assertFalse(control.shouldStartPlayback(parameters(2_499)))
-        assertTrue(control.shouldStartPlayback(parameters(2_500)))
+        assertFalse(control.shouldStartPlayback(parameters(1_499)))
+        assertTrue(control.shouldStartPlayback(parameters(1_500)))
         assertFalse(control.shouldStartPlayback(parameters(4_999, rebuffering = true)))
         assertTrue(control.shouldStartPlayback(parameters(5_000, rebuffering = true)))
         control.onReleased(PlayerId.UNSET)

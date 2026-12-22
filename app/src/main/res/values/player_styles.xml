@@ -10,11 +10,22 @@
         <item name="android:nextFocusUp">@id/exo_progress</item>
     </style>
     <style name="PlayerControl.Seek">
-        <item name="android:layout_width">56dp</item>
-        <item name="android:layout_height">56dp</item>
-        <item name="android:padding">13dp</item>
+        <item name="android:layout_width">60dp</item>
+        <item name="android:layout_height">60dp</item>
+        <item name="android:padding">10dp</item>
         <item name="android:nextFocusDown">@id/exo_progress</item>
         <item name="android:nextFocusUp">@id/exo_play_pause</item>
+    </style>
+    <style name="SeekAmount">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_gravity">center</item>
+        <item name="android:translationY">3dp</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:textColor">@color/player_text</item>
+        <item name="android:textSize">11dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:includeFontPadding">false</item>
     </style>
     <style name="PlayerTime">
         <item name="android:layout_width">wrap_content</item>

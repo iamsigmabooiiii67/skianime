@@ -62,6 +62,15 @@ class AnimeRepository(
         }
     }
 
+    // Playback needs numbers only. Don't compete with the stream for provider calls just to fetch artwork.
+    internal suspend fun playerEpisodes(anime: Anime): List<Int> {
+        val count = anime.episodes ?: 0
+        val cached = freshEpisodes(anime.id)?.value
+        if (cached == null && count > 0) return (1..count).toList()
+        val numbers = (cached ?: episodes(anime)).map { it.number }
+        return ((1..count).toList() + numbers).distinct().sorted()
+    }
+
     private fun animeLock(id: Int): Mutex = synchronized(animeLocks) {
         if (animeLocks.size >= 512) animeLocks.clear()
         animeLocks.getOrPut(id) { Mutex() }
@@ -204,7 +213,8 @@ class AnimeRepository(
                 timeoutMs = timeoutMs,
                 concurrency = concurrency,
                 allowEmbed = allowEmbed,
-                staggerMs = if (automatic) SourceLookupBudgets.FALLBACK_STAGGER_MS else 0L
+                staggerMs = if (automatic) SourceLookupBudgets.FALLBACK_STAGGER_MS else 0L,
+                overlapServer = automatic && !allowEmbed && concurrency == 1
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled

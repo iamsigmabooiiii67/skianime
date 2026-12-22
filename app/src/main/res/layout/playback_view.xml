@@ -10,4 +10,4 @@
     app:pause_icon="@drawable/ic_player_pause"
     app:rewind_icon="@drawable/ic_player_rewind"
     app:fastforward_icon="@drawable/ic_player_forward"
-    app:time_bar_min_update_interval="33" />
+    app:time_bar_min_update_interval="200" />

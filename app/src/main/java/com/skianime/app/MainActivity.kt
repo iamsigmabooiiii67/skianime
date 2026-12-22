@@ -37,8 +37,15 @@ class MainActivity : ComponentActivity() {
     private var enteredPip = false
     private var resumePlayerOnStart = false
     private var receiverRegistered = false
+    private val pipSupported by lazy {
+        Build.VERSION.SDK_INT >= 26 && !isTelevision() &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    }
     private val pipListener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) { updatePip() }
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
+                events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) updatePip()
+        }
     }
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -75,7 +82,7 @@ class MainActivity : ComponentActivity() {
         pipPlayer?.removeListener(pipListener)
         pipPlayer = player
         if (player == null) resumePlayerOnStart = false
-        player?.addListener(pipListener)
+        if (pipSupported) player?.addListener(pipListener)
         updatePip()
     }
 
@@ -83,11 +90,8 @@ class MainActivity : ComponentActivity() {
         if (pipPlayer === player) attachPipPlayer(null)
     }
 
-    private fun supportsPip(): Boolean = Build.VERSION.SDK_INT >= 26 && !isTelevision() &&
-        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-
     private fun updatePip() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !supportsPip()) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !pipSupported) return
         val player = pipPlayer
         val playing = player?.playWhenReady == true && player.playbackState != Player.STATE_ENDED
         val action = if (playing) PIP_PAUSE else PIP_PLAY
@@ -107,7 +111,7 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-            Build.VERSION.SDK_INT > Build.VERSION_CODES.R || !supportsPip()
+            Build.VERSION.SDK_INT > Build.VERSION_CODES.R || !pipSupported
         ) return
         val player = pipPlayer ?: return
         if (!player.playWhenReady || player.playbackState == Player.STATE_ENDED) return

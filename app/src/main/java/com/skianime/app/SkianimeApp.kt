@@ -14,6 +14,7 @@ import androidx.work.WorkManager
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.skianime.app.data.AniCrushProvider
 import com.skianime.app.data.AnvProvider
 import com.skianime.app.data.KickAssAnimeProvider
@@ -49,6 +50,15 @@ class SkianimeApp : Application(), ImageLoaderFactory {
         private set
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .apply {
+            if (deviceProfile().compact) {
+                memoryCache {
+                    val budget = minOf(Runtime.getRuntime().maxMemory() / 8, 16L * 1024 * 1024)
+                    MemoryCache.Builder(this@SkianimeApp).maxSizeBytes(budget.toInt()).build()
+                }
+                bitmapFactoryMaxParallelism(2)
+            }
+        }
         .diskCache {
             DiskCache.Builder().directory(cacheDir.resolve("artwork")).maxSizeBytes(48L * 1024 * 1024).build()
         }.build()

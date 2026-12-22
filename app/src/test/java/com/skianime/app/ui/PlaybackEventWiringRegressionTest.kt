@@ -41,6 +41,8 @@ class PlaybackEventWiringRegressionTest {
     private val errors = mutableListOf<Pair<String, Long>>()
     private val trackUpdates = mutableListOf<Tracks>()
     private val playingUpdates = mutableListOf<Boolean>()
+    private val phases = mutableListOf<PlaybackPhase>()
+    private var pauses = 0
     private val listener = PlaybackEventListener(
         player, items,
         isCurrentRequest = { items.request === request },
@@ -50,7 +52,9 @@ class PlaybackEventWiringRegressionTest {
         onFinished = { finished++ },
         onError = { message, position -> errors += message to position },
         onReduceQuality = { qualityReductions++ },
-        onIsPlaying = { playingUpdates += it }
+        onIsPlaying = { playingUpdates += it },
+        onPhase = { phases += it },
+        onPause = { pauses++ }
     )
 
     @Before
@@ -201,16 +205,62 @@ class PlaybackEventWiringRegressionTest {
         listener.onPlaybackStateChanged(eventTime(current, now = 4_000), Player.STATE_BUFFERING)
         assertEquals(0, qualityReductions)
         listener.onRenderedFirstFrame(eventTime(current), Any(), 0)
+        listener.onPlaybackStateChanged(eventTime(current, now = 5_000), Player.STATE_READY)
         automaticQuality = false
         listener.onPlaybackStateChanged(eventTime(current, now = 6_000), Player.STATE_BUFFERING)
+        listener.onPlaybackStateChanged(eventTime(current, now = 7_000), Player.STATE_READY)
         listener.onPlaybackStateChanged(eventTime(current, now = 8_000), Player.STATE_BUFFERING)
         assertEquals(0, qualityReductions)
 
         automaticQuality = true
+        listener.onPlaybackStateChanged(eventTime(current, now = 9_000), Player.STATE_READY)
         listener.onPlaybackStateChanged(eventTime(current, now = 10_000), Player.STATE_BUFFERING)
+        listener.onPlaybackStateChanged(eventTime(current, now = 11_000), Player.STATE_READY)
         listener.onPlaybackStateChanged(eventTime(current, now = 12_000), Player.STATE_BUFFERING)
+        listener.onPlaybackStateChanged(eventTime(current, now = 13_000), Player.STATE_READY)
         listener.onPlaybackStateChanged(eventTime(current, now = 14_000), Player.STATE_BUFFERING)
         assertEquals(1, qualityReductions)
+    }
+
+    @Test
+    fun startupSeekingAndFocusLossDoNotDegradeQualityOrLookLikeRebuffers() {
+        prepare()
+        val current = requireNotNull(item)
+        fun at(ms: Long) = eventTime(current, now = ms)
+        listener.onRenderedFirstFrame(at(820), Any(), 820)
+        assertEquals(PlaybackPhase.STARTING, phases.last())
+        listener.onPlaybackStateChanged(at(900), Player.STATE_READY)
+        val position = mock(Player.PositionInfo::class.java)
+        for (now in listOf(1_000L, 5_000L)) {
+            listener.onPositionDiscontinuity(at(now), position, position, Player.DISCONTINUITY_REASON_SEEK)
+            listener.onPlaybackStateChanged(at(now), Player.STATE_BUFFERING)
+            assertEquals(PlaybackPhase.SEEKING, phases.last())
+            listener.onPlaybackStateChanged(at(now + 500), Player.STATE_READY)
+        }
+        `when`(player.playbackSuppressionReason).thenReturn(Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+        listener.onPlaybackStateChanged(at(8_000), Player.STATE_BUFFERING)
+        assertEquals(PlaybackPhase.WAITING, phases.last())
+        listener.checkStall(8_000, true)
+        listener.checkStall(40_000, true)
+        assertTrue(errors.isEmpty())
+        `when`(player.playbackSuppressionReason).thenReturn(Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+        listener.onPlaybackStateChanged(at(41_000), Player.STATE_BUFFERING)
+        listener.onPlaybackStateChanged(at(43_500), Player.STATE_READY)
+        listener.onDroppedVideoFrames(at(44_000), 8, 500)
+        `when`(player.playWhenReady).thenReturn(false)
+        listener.onPlayWhenReadyChanged(at(45_000), false, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        assertEquals(1, pauses)
+        assertEquals(PlaybackPhase.PAUSED, phases.last())
+        assertEquals(0, qualityReductions)
+        assertEquals(820L, items.health.firstFrameMs)
+        assertEquals(2, items.health.seeks)
+        assertEquals(1, items.health.rebuffers)
+        assertEquals(2_500, items.health.bufferTimeMs(45_000))
+        assertEquals(8, items.health.droppedFrames)
+        prepare()
+        listener.onDroppedVideoFrames(at(46_000), 9, 500)
+        assertEquals(0, items.health.droppedFrames)
+        assertEquals(0, items.health.rebuffers)
     }
 
     @Test

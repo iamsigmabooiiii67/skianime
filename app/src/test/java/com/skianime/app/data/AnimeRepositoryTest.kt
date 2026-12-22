@@ -109,6 +109,13 @@ class AnimeRepositoryTest {
     }
 
     @Test
+    fun playerWithKnownCountDoesNotStartEpisodeScrapers() = runBlocking {
+        val initial = server.requestCount
+        assertEquals(listOf(1, 2, 3), repo.playerEpisodes(anime.copy(episodes = 3)))
+        assertEquals(initial, server.requestCount)
+    }
+
+    @Test
     fun knownEpisodeNumbersRetainLabelsAndCachedListsExpandWithUpdatedCounts() = runBlocking {
         val episodes = repo.episodes(anime.copy(episodes = 2))
         val requests = server.requestCount

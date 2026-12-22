@@ -1,10 +1,23 @@
 package com.skianime.app.ui
 
+import com.skianime.app.data.SkipInterval
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackPrefetchTimingTest {
+    @Test
+    fun nextBoundaryAccountsForSpeedAndSeeksWithoutPollingAnEmptyTimeline() {
+        val cues = listOf(SkipInterval("ed", 90.0, 100.0), SkipInterval("op", 3.0, 10.0))
+        assertNull(nextSkipDelayMs(emptyList(), 0, 1f))
+        assertEquals(1_500L, nextSkipDelayMs(cues, 0, 2f))
+        assertEquals(14_000L, nextSkipDelayMs(cues, 3_000L, .5f))
+        assertEquals(5_000L, nextSkipDelayMs(cues, 85_000L, 1f))
+        assertNull(nextSkipDelayMs(cues, 100_000L, 1f))
+    }
+
     @Test
     fun waitsUntilTheLastTwentySecondsOfANormalEpisode() {
         val duration = 1_200_000L

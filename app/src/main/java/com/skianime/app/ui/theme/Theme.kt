@@ -1,11 +1,9 @@
 package com.skianime.app.ui.theme
 
 import android.app.Activity
-import android.app.ActivityManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
-import android.os.Process
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -29,7 +27,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.skianime.app.data.ThemeMode
 import com.skianime.app.data.UiStyle
-import com.skianime.app.isTelevision
+import com.skianime.app.DeviceProfile
+import com.skianime.app.deviceProfile
 
 /**
  * The dark scheme is the real design: near-black plum surfaces so artwork carries the
@@ -216,8 +215,8 @@ fun SkianimeTheme(
         ThemeMode.DARK -> true
     }
     val context = LocalContext.current
-    val constrained = rememberConstrainedDevice(context)
-    val useGlassScheme = uiStyle == UiStyle.GLASS && !constrained
+    val device = androidx.compose.runtime.remember(context) { context.deviceProfile() }
+    val useGlassScheme = uiStyle == UiStyle.GLASS && !device.constrained
 
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
@@ -246,7 +245,10 @@ fun SkianimeTheme(
         }
     }
 
-    CompositionLocalProvider(LocalUiStyle provides if (useGlassScheme) UiStyle.GLASS else UiStyle.SOLID) {
+    CompositionLocalProvider(
+        LocalDeviceProfile provides device,
+        LocalUiStyle provides if (useGlassScheme) UiStyle.GLASS else UiStyle.SOLID
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             shapes = AppShapes,
@@ -256,11 +258,7 @@ fun SkianimeTheme(
     }
 }
 
-@Composable
-private fun rememberConstrainedDevice(context: Context): Boolean = androidx.compose.runtime.remember(context) {
-    val activityManager = context.getSystemService(ActivityManager::class.java)
-    context.isTelevision() || !Process.is64Bit() || activityManager?.isLowRamDevice == true
-}
+internal val LocalDeviceProfile = compositionLocalOf { DeviceProfile(tv = false, process64Bit = true, lowRam = false) }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

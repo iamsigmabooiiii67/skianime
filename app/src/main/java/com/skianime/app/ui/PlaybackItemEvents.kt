@@ -14,8 +14,10 @@ internal class PlaybackItemEvents {
     private var closed = false
     private var stallMonitor = PlaybackStallMonitor()
     private var qualityMonitor = PlaybackQualityMonitor()
+    var health = PlaybackHealth(0)
+        private set
 
-    fun beginItem(request: Any): String {
+    fun beginItem(request: Any, nowMs: Long = 0): String {
         check(!closed)
         return "playback-item-${UUID.randomUUID()}".also {
             mediaId = it
@@ -24,6 +26,7 @@ internal class PlaybackItemEvents {
             terminal = false
             stallMonitor = PlaybackStallMonitor()
             qualityMonitor = PlaybackQualityMonitor()
+            health = PlaybackHealth(nowMs)
         }
     }
 
@@ -41,6 +44,12 @@ internal class PlaybackItemEvents {
 
     fun reduceQuality(id: String?, now: Long): Boolean =
         accepts(id) && renderedFrame && qualityMonitor.buffering(now)
+
+    fun seek(id: String?, now: Long, buffering: Boolean) {
+        if (!accepts(id)) return
+        health.seek(now, buffering)
+        stallMonitor = PlaybackStallMonitor()
+    }
 
     fun stalled(id: String?, now: Long, state: Int, playWhenReady: Boolean, relayed: Boolean): Boolean {
         if (!accepts(id)) return false

@@ -29,12 +29,19 @@ internal class SkipTimeBar @JvmOverloads constructor(
     }
 
     override fun setDuration(duration: Long) {
+        if (duration == durationMs) return
         durationMs = duration
         super.setDuration(duration)
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (isFocused) {
+            markerPaint.color = 0x33FF91B5
+            val middle = height / 2f
+            canvas.drawRoundRect(0f, middle - 12 * density, width.toFloat(), middle + 12 * density,
+                12 * density, 12 * density, markerPaint)
+        }
         super.onDraw(canvas)
         if (durationMs <= 0) return
         val inset = DEFAULT_SCRUBBER_DRAGGED_SIZE_DP * density / 2

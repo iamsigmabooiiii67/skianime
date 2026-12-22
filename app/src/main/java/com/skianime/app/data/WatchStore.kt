@@ -66,6 +66,10 @@ class WatchStore(context: Context) {
             previous?.episode == episode -> previous.durationMs
             else -> 0
         }
+        if (previous != null && previous === _continueWatching.value.firstOrNull() &&
+            previous.episode == episode && previous.positionMs == positionMs &&
+            previous.durationMs == effectiveDuration && previous.title == anime.displayTitle && previous.cover == anime.cover
+        ) return
         val entry = ContinueEntry(
             animeId = anime.id,
             title = anime.displayTitle,
@@ -75,9 +79,13 @@ class WatchStore(context: Context) {
             updatedAt = System.currentTimeMillis(),
             durationMs = effectiveDuration.coerceAtLeast(0)
         )
-        val updated = (_continueWatching.value.filterNot { it.animeId == anime.id } + entry)
-            .sortedByDescending { it.updatedAt }
-            .take(MAX_CONTINUE)
+        val updated = buildList {
+            add(entry)
+            for (other in _continueWatching.value) {
+                if (size == MAX_CONTINUE) break
+                if (other.animeId != anime.id) add(other)
+            }
+        }
         persistContinue(updated)
         _continueWatching.value = updated
     }

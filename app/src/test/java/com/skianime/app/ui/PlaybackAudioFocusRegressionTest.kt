@@ -120,7 +120,8 @@ class PlaybackAudioFocusRegressionTest {
     }
 
     private fun owner(seekSeconds: Int): PlaybackResourceOwner {
-        val player = createPlaybackPlayer(context, DefaultRenderersFactory(context), seekSeconds, false)
+        val player = createPlaybackPlayer(context, DefaultRenderersFactory(context), seekSeconds,
+            com.skianime.app.DeviceProfile(tv = false, process64Bit = true, lowRam = false))
         return PlaybackResourceOwner(context, player) { releasedLeases++ }.also {
             owners += it
             it.activate {}

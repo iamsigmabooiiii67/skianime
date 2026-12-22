@@ -5,10 +5,12 @@ import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
+import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.skianime.app.R
 import com.skianime.app.data.SkipInterval
@@ -21,6 +23,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
 ) : PlayerView(context, attrs) {
     var onOptions: () -> Unit = {}
     var onSubtitles: () -> Unit = {}
+    var onSpeed: () -> Unit = {}
     var onSeek: (Int) -> Unit = {}
     var onSkipSegment: () -> Boolean = { false }
     var onNextEpisode: () -> Boolean = { false }
@@ -28,17 +31,60 @@ internal class RemotePlayerView @JvmOverloads constructor(
     private val isTv = context.isTelevision()
     private val handledKeys = mutableSetOf<Int>()
     private var controlsLocked = false
+    private var restoreFocus = R.id.playback_options
+    private val speedButton = findViewById<Button>(R.id.playback_speed)
+    private val timeBar = findViewById<SkipTimeBar>(androidx.media3.ui.R.id.exo_progress)
+    private val skipButton = findViewById<Button>(R.id.skip_segment)
+    private var skipType: String? = null
+    private var captionScale = Float.NaN
+    private var captionBackground = false
 
     init {
         isFocusable = true
         isFocusableInTouchMode = true
         setControllerAnimationEnabled(true)
         findViewById<View>(R.id.playback_options)?.setOnClickListener { onOptions() }
-        findViewById<View>(R.id.playback_subtitles)?.setOnClickListener { onSubtitles() }
-        findViewById<View>(R.id.skip_segment)?.setOnClickListener { onSkipSegment() }
-        findViewById<SkipTimeBar>(
-            androidx.media3.ui.R.id.exo_progress
-        )?.setKeyTimeIncrement(SEEK_INCREMENT_MS)
+        findViewById<View>(R.id.playback_subtitles)?.setOnClickListener {
+            restoreFocus = it.id
+            onSubtitles()
+        }
+        speedButton?.setOnClickListener {
+            restoreFocus = it.id
+            onSpeed()
+        }
+        skipButton?.setOnClickListener { onSkipSegment() }
+        setSeekSeconds((SEEK_INCREMENT_MS / 1000).toInt())
+    }
+
+    fun setSeekSeconds(seconds: Int) {
+        val safe = seconds.coerceIn(5, 30)
+        timeBar?.setKeyTimeIncrement(safe * 1_000L)
+        findViewById<TextView>(R.id.seek_back_amount)?.text = safe.toString()
+        findViewById<TextView>(R.id.seek_forward_amount)?.text = safe.toString()
+    }
+
+    fun applyCaptionStyle(scale: Float, background: Boolean) {
+        if (scale == captionScale && background == captionBackground) return
+        captionScale = scale
+        captionBackground = background
+        subtitleView?.apply {
+            setApplyEmbeddedStyles(false)
+            setFractionalTextSize(0.0533f * scale)
+            setStyle(CaptionStyleCompat(android.graphics.Color.WHITE,
+                if (background) 0xB0000000.toInt() else android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                android.graphics.Color.BLACK, null))
+        }
+    }
+
+    fun setSpeedShortcut(speed: Float, available: Boolean) {
+        val button = speedButton ?: return
+        button.visibility = if (available) View.VISIBLE else View.GONE
+        if (!available) return
+        val label = speedLabel(speed)
+        if (button.text == label) return
+        button.text = label
+        button.contentDescription = context.getString(R.string.playback_speed, label)
     }
 
     fun setControlsLocked(locked: Boolean) {
@@ -50,7 +96,8 @@ internal class RemotePlayerView @JvmOverloads constructor(
         if (locked) {
             showController()
         } else if (wasLocked && isTv && useController) {
-            focusControl(R.id.playback_options)
+            focusControl(if (isFocusableControl(restoreFocus)) restoreFocus else R.id.playback_options)
+            restoreFocus = R.id.playback_options
         }
     }
 
@@ -64,11 +111,13 @@ internal class RemotePlayerView @JvmOverloads constructor(
     }
 
     fun setSkipIntervals(intervals: List<SkipInterval>) {
-        findViewById<SkipTimeBar>(androidx.media3.ui.R.id.exo_progress)?.setSkipIntervals(intervals)
+        timeBar?.setSkipIntervals(intervals)
     }
 
     fun setActiveSkip(interval: SkipInterval?) {
-        val button = findViewById<Button>(R.id.skip_segment) ?: return
+        val button = skipButton ?: return
+        if (skipType == interval?.type) return
+        skipType = interval?.type
         if (interval == null && button.hasFocus()) {
             findViewById<View>(androidx.media3.ui.R.id.exo_play_pause)?.requestFocus()
         }
@@ -139,9 +188,14 @@ internal class RemotePlayerView @JvmOverloads constructor(
 
     private fun focusHorizontally(right: Boolean): Boolean {
         val focused = findFocus()?.id ?: return false
-        val skipVisible = isFocusableControl(R.id.skip_segment)
-        val subtitlesVisible = isFocusableControl(R.id.playback_subtitles)
-        val optionsVisible = isFocusableControl(R.id.playback_options)
+        var index = bottomRow.indexOf(focused)
+        if (index >= 0) {
+            while (true) {
+                index += if (right) 1 else -1
+                if (index !in bottomRow.indices) return true
+                if (isFocusableControl(bottomRow[index])) return focusControl(bottomRow[index])
+            }
+        }
         val target = when (focused) {
             androidx.media3.ui.R.id.exo_rew -> if (right) {
                 androidx.media3.ui.R.id.exo_play_pause
@@ -159,27 +213,6 @@ internal class RemotePlayerView @JvmOverloads constructor(
                 return true
             } else {
                 androidx.media3.ui.R.id.exo_play_pause
-            }
-
-            R.id.skip_segment -> if (right && subtitlesVisible) {
-                R.id.playback_subtitles
-            } else {
-                return true
-            }
-            R.id.playback_subtitles -> if (right && optionsVisible) {
-                R.id.playback_options
-            } else if (!right && skipVisible) {
-                R.id.skip_segment
-            } else {
-                return true
-            }
-
-            R.id.playback_options -> if (right) {
-                return true
-            } else if (subtitlesVisible) {
-                R.id.playback_subtitles
-            } else {
-                return true
             }
 
             else -> return false
@@ -211,6 +244,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
 
                 androidx.media3.ui.R.id.exo_progress -> bottomControlId() ?: return false
                 R.id.skip_segment,
+                R.id.playback_speed,
                 R.id.playback_subtitles,
                 R.id.playback_options -> return false
 
@@ -222,6 +256,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
                 androidx.media3.ui.R.id.exo_progress -> androidx.media3.ui.R.id.exo_play_pause
 
                 R.id.skip_segment,
+                R.id.playback_speed,
                 R.id.playback_subtitles,
                 R.id.playback_options -> androidx.media3.ui.R.id.exo_progress
 
@@ -238,6 +273,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
     private fun bottomControlId(): Int? = sequenceOf(
         R.id.skip_segment,
         R.id.playback_options,
+        R.id.playback_speed,
         R.id.playback_subtitles
     ).firstOrNull { isFocusableControl(it) }
 
@@ -268,15 +304,15 @@ internal class RemotePlayerView @JvmOverloads constructor(
         val increment = configuredIncrement.takeIf { it > 0 } ?: SEEK_INCREMENT_MS
         val target = (current.currentPosition + direction * increment).coerceAtLeast(0)
         current.seekTo(if (current.duration > 0) target.coerceAtMost(current.duration) else target)
-        findViewById<SkipTimeBar>(androidx.media3.ui.R.id.exo_progress)
-            ?.setKeyTimeIncrement(increment)
+        timeBar?.setKeyTimeIncrement(increment)
         showController()
-        findViewById<View>(androidx.media3.ui.R.id.exo_progress)?.requestFocus()
+        timeBar?.requestFocus()
         onSeek(direction)
         return true
     }
 
     companion object {
         const val SEEK_INCREMENT_MS = 10_000L
+        private val bottomRow = intArrayOf(R.id.skip_segment, R.id.playback_speed, R.id.playback_subtitles, R.id.playback_options)
     }
 }

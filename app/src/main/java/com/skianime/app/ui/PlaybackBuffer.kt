@@ -4,18 +4,24 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
+import com.skianime.app.DeviceProfile
 
 @OptIn(UnstableApi::class)
-internal fun playbackLoadControl(constrained: Boolean): DefaultLoadControl = DefaultLoadControl.Builder()
-    .setBufferDurationsMs(
-        if (constrained) 15_000 else 30_000,
-        if (constrained) 60_000 else 90_000,
-        2_500,
-        5_000
-    )
-    .setTargetBufferBytes((if (constrained) 12 else 48) * 1024 * 1024)
-    .setPrioritizeTimeOverSizeThresholds(false)
-    .build()
+internal fun playbackLoadControl(device: DeviceProfile, offline: Boolean = false): DefaultLoadControl {
+    val builder = DefaultLoadControl.Builder().setPrioritizeTimeOverSizeThresholds(false)
+    val mib = when {
+        device.compact -> 8
+        device.constrained -> 12
+        else -> 48
+    }
+    when {
+        offline -> builder.setBufferDurationsMs(5_000, 15_000, 500, 1_000)
+        device.compact -> builder.setBufferDurationsMs(12_000, 36_000, 1_000, 4_000)
+        device.constrained -> builder.setBufferDurationsMs(15_000, 60_000, 1_500, 5_000)
+        else -> builder.setBufferDurationsMs(30_000, 90_000, 1_500, 5_000)
+    }
+    return builder.setTargetBufferBytes(mib * 1024 * 1024).build()
+}
 
 internal class PlaybackStallMonitor {
     private var stalledAt: Long? = null

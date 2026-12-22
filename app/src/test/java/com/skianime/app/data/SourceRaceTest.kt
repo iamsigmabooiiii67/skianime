@@ -155,6 +155,32 @@ class SourceRaceTest {
     }
 
     @Test(timeout = 5_000)
+    fun tvCanPlayALocalResultWhileTheServerWaitsWithoutRunningTwoLocalProviders() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        var extraStarted = false
+        val direct = source("https://example.test/tv.m3u8", PlaybackKind.HLS)
+        val result = firstSource(
+            listOf(
+                SourceAttempt("server", timeoutMs = 4_000) {
+                    started.complete(Unit)
+                    try { awaitCancellation() } finally { cancelled.complete(Unit) }
+                },
+                SourceAttempt("native") { started.await(); direct },
+                SourceAttempt("extra") { extraStarted = true; direct }
+            ),
+            AudioPreference.SUB,
+            concurrency = 1,
+            staggerMs = 10,
+            overallTimeoutMs = 2_000,
+            overlapServer = true
+        )
+        assertEquals(direct, result)
+        assertTrue(cancelled.isCompleted)
+        assertFalse(extraStarted)
+    }
+
+    @Test(timeout = 5_000)
     fun failedAttemptReleasesItsSlotForTheNextProvider() = runBlocking {
         var cancelled = false
         val direct = source("https://example.test/fallback.m3u8", PlaybackKind.HLS)
