@@ -208,6 +208,7 @@ class PlaybackLifecycleInstrumentedTest {
             assertArrayEquals(during, subtitlePixels(current))
             assertTrue(current.playerView.useController)
             assertTrue(player.playWhenReady)
+            assertTrue("Direct view key dispatch requires focus", current.playerView.requestFocus())
             press(current, KeyEvent.KEYCODE_MEDIA_PAUSE)
             assertFalse(player.playWhenReady)
         }
@@ -347,7 +348,7 @@ class PlaybackLifecycleInstrumentedTest {
     )
 
     private fun press(frame: PlaybackInputFrame, code: Int) {
-        frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        assertTrue("Key down must be consumed: $code", frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code)))
         frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
     }
 
@@ -399,7 +400,8 @@ class PlaybackLifecycleInstrumentedTest {
             .setPlaylist(listOf(item("fixture")))
             .setPlaybackState(Player.STATE_READY)
             .setPlayWhenReady(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-            .setContentPositionMs(42_000L)
+            // The long overload extrapolates with elapsed time while STATE_READY is playing.
+            .setContentPositionMs(PositionSupplier.getConstant(42_000L))
             .setSeekBackIncrementMs(10_000L)
             .setSeekForwardIncrementMs(10_000L)
             .setVideoSize(VideoSize(1280, 720))
@@ -457,7 +459,7 @@ class PlaybackLifecycleInstrumentedTest {
 
         override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
             seeks++
-            snapshot = snapshot.buildUpon().setContentPositionMs(positionMs).build()
+            snapshot = snapshot.buildUpon().setContentPositionMs(PositionSupplier.getConstant(positionMs)).build()
             return Futures.immediateVoidFuture()
         }
 
