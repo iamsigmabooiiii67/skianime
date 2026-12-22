@@ -131,7 +131,7 @@ All ten agents work in the existing tree with non-overlapping file ownership. Ea
 - [x] Fix light Glass secondary-text contrast and add regression coverage (Kotlin tests await Actions).
 - [x] Reconcile README/TASKS/current release documentation and ignore local `prompt.md`.
 - [x] Run deterministic backend and Cloudflare suites, script regression tests, syntax/XML/workflow checks and whitespace checks.
-- [ ] Record implemented-but-not-executed Android tests honestly; require Actions compilation/unit/lint/UI results before release readiness.
+- [x] Record implemented-but-not-executed Android tests honestly; require Actions compilation/unit/lint/UI results before release readiness.
 - [x] Obtain authorization for any commit/push/Actions preview needed to validate the new uncommitted tree.
 - [ ] After a verified Actions APK exists, record authorized Galaxy S24+ and Android TV checks.
 - [ ] Obtain explicit release approval before any tag/release/deployment action.
@@ -169,6 +169,10 @@ The user connected and authorized the Galaxy S24+ (SM-S926N), Android 16, runnin
 The user authorized committing/pushing the candidate and running preview/regression Actions. Commit `31100c9` was pushed to `player-ui-refresh`; no release or deployment was triggered.
 
 - Preview run `51085607422` and Regression run `51085607476` passed Node/Cloudflare/Python checks, then failed Kotlin compilation at the player view's unqualified `resizeMode` assignment. It resolved to the function parameter. The assignment is now explicitly `this.resizeMode`; verification continues in Actions only.
+- Follow-up commit `c7e9ef2`: Preview `51087336914` and Regression `51087336833` passed production/test Kotlin compilation and Node/Cloudflare/Python fixtures. Each ran 374 Android unit tests: 372 passed, one failed and the opt-in live-provider test was skipped. The failed AniZone socket-timeout test exposed a cancellation race: provider code catches the cancelled socket's IOException and throws a title-matching error. The request boundary now checks coroutine cancellation for every provider exception, preserving the timeout. A focused SourceRace regression test covers masked cancellation. Lint/UI/APK verification did not complete.
+- The next candidate includes explicit API-30 guards around system-exit diagnostics and legacy read/dismiss tests on APIs 25 and 28. These changes and the cancellation fix will be validated through Actions only.
+- The installed v0.9.27 APK was copied from the phone for read-only inspection. `apksigner verify --verbose --print-certs` confirmed valid v2 signing and expected signer SHA-256 `0eb25f4daac4b6d7625882e7fedab303c60b4ddf23390d03358f13d9422b6e35`. No replacement APK has been installed.
+- On resuming verification, `adb devices -l` lists no connected devices. Physical-device checks remain blocked until the Galaxy S24+ is reconnected; no app data has been cleared.
 
 ## Preserved product roadmap
 

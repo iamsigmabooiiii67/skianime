@@ -12,7 +12,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Response
-import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -32,8 +31,8 @@ internal suspend fun <T> withSourceRequests(block: suspend () -> T): T = corouti
         withContext(sourceRequests.asContextElement(requests)) {
             try {
                 block()
-            } catch (failure: IOException) {
-                // Closing a cancelled HTTP socket can throw IOException before cancellation is delivered.
+            } catch (failure: Exception) {
+                // Providers can turn a cancelled socket's IOException into a lookup or parsing failure.
                 currentCoroutineContext().ensureActive()
                 throw failure
             }

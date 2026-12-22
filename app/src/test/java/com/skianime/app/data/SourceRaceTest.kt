@@ -238,6 +238,20 @@ class SourceRaceTest {
         assertTrue(failure is TimeoutCancellationException)
     }
 
+    @Test(timeout = 5_000)
+    fun timeoutSurvivesAProviderReplacingCancellationWithAMatchingFailure() = runBlocking {
+        val result = sourceResult<Unit>(100L) {
+            try {
+                awaitCancellation()
+            } catch (_: CancellationException) {
+                throw IllegalStateException("Provider could not match the title")
+            }
+        }
+
+        assertTrue(result.exceptionOrNull() is IOException)
+        assertEquals("Timed out", result.exceptionOrNull()?.message)
+    }
+
     @Test
     fun explicitProviderCancellationIsNotSwallowed() = runBlocking {
         val failure = runCatching {

@@ -5,6 +5,7 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import android.os.Process
+import androidx.annotation.RequiresApi
 import java.io.File
 import kotlin.system.exitProcess
 
@@ -50,6 +51,7 @@ class AppDiagnostics(private val context: Context) {
 
     fun readReport(): String? {
         if (report.exists()) return report.readText()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val exit = lastSystemExit() ?: return null
         if (exit.timestamp <= prefs.getLong(KEY_DISMISSED_EXIT, 0L)) return null
         val reason = systemExitMessage(exit.reason, exit.importance) ?: return null
@@ -58,11 +60,13 @@ class AppDiagnostics(private val context: Context) {
 
     fun clearReport() {
         if (report.exists() && !report.delete()) throw java.io.IOException("Could not clear the crash report")
-        lastSystemExit()?.let { prefs.edit().putLong(KEY_DISMISSED_EXIT, it.timestamp).apply() }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            lastSystemExit()?.let { prefs.edit().putLong(KEY_DISMISSED_EXIT, it.timestamp).apply() }
+        }
     }
 
+    @RequiresApi(Build.VERSION_CODES.R)
     private fun lastSystemExit(): ApplicationExitInfo? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val manager = context.getSystemService(ActivityManager::class.java) ?: return null
         return manager.getHistoricalProcessExitReasons(context.packageName, 0, 1).firstOrNull()
     }
