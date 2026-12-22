@@ -10,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.skianime.app.data.EpisodeSources
 import java.util.UUID
@@ -104,7 +105,7 @@ internal class PlaybackResourceOwner(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
             playerCommand: Int
-        ): Int = if (isActive && !inputLocked) SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_PERMISSION_DENIED
+        ): Int = if (isActive && !inputLocked) SessionResult.RESULT_SUCCESS else SessionError.ERROR_PERMISSION_DENIED
     }
 
     fun activate(onRetired: () -> Unit) {

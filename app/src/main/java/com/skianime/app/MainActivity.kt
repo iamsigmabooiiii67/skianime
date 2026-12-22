@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
     private fun updatePip() {
-        if (!supportsPip()) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !supportsPip()) return
         val player = pipPlayer
         val playing = player?.playWhenReady == true && player.playbackState != Player.STATE_ENDED
         val action = if (playing) PIP_PAUSE else PIP_PLAY
@@ -106,7 +106,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT !in 26..30 || !supportsPip()) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            Build.VERSION.SDK_INT > Build.VERSION_CODES.R || !supportsPip()
+        ) return
         val player = pipPlayer ?: return
         if (!player.playWhenReady || player.playbackState == Player.STATE_ENDED) return
         try { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }

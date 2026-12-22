@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,7 +58,6 @@ import com.skianime.app.data.EpisodeReminders
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -66,6 +66,7 @@ import kotlinx.coroutines.coroutineScope
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CalendarScreen(container: AppContainer, onOpen: (Int) -> Unit) {
+    val locale = LocalConfiguration.current.locales[0]
     var days by remember { mutableStateOf<List<DaySchedule>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -142,12 +143,12 @@ fun CalendarScreen(container: AppContainer, onOpen: (Int) -> Unit) {
                                         text = if (index == 0) {
                                             "Today"
                                         } else {
-                                            SimpleDateFormat("EEE", Locale.getDefault()).format(date)
+                                            SimpleDateFormat("EEE", locale).format(date)
                                         },
                                         style = MaterialTheme.typography.labelMedium
                                     )
                                     Text(
-                                        text = SimpleDateFormat("d", Locale.getDefault()).format(date),
+                                        text = SimpleDateFormat("d", locale).format(date),
                                         style = MaterialTheme.typography.titleLarge
                                     )
                                 }
@@ -188,6 +189,7 @@ fun CalendarScreen(container: AppContainer, onOpen: (Int) -> Unit) {
 
 @Composable
 private fun DayHeader(index: Int, day: DaySchedule) {
+    val locale = LocalConfiguration.current.locales[0]
     Box(Modifier.padding(16.dp)) {
         SectionHeader(
             title = when (index) {
@@ -195,7 +197,7 @@ private fun DayHeader(index: Int, day: DaySchedule) {
 
                 1 -> "Tomorrow"
 
-                else -> SimpleDateFormat("EEEE, MMM d", Locale.getDefault())
+                else -> SimpleDateFormat("EEEE, MMM d", locale)
                     .format(Date(day.dayStart))
             },
             subtitle = "${day.entries.size} episodes · Times shown in your timezone"

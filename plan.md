@@ -25,7 +25,7 @@ The audit found release-blocking playback defects and relay security/correctness
 - Authorization update: the user approved committing/pushing `player-ui-refresh`, running preview/regression Actions, and verifying the resulting preview on the connected phone. Release publication and backend deployment remain unauthorized.
 - Build Android only through GitHub Actions. Do not run Gradle Android compilation or tests locally.
 - Use local synthetic fixtures for backend and relay checks. Do not contact production or live providers for regression tests.
-- A pre-edit snapshot of tracked and untracked files is stored at `/tmp/opencode/skianime-audit-baseline` for review of this pass's changes.
+- A pre-edit snapshot of tracked and untracked files was saved at `/tmp/opencode/skianime-audit-baseline` for integration review. That temporary snapshot and the earlier phone screenshots/APK are no longer present in the resumed environment; the committed assessment records their original results.
 
 ### Architecture and implemented functionality
 
@@ -173,6 +173,8 @@ The user authorized committing/pushing the candidate and running preview/regress
 - The next candidate includes explicit API-30 guards around system-exit diagnostics and legacy read/dismiss tests on APIs 25 and 28. These changes and the cancellation fix will be validated through Actions only.
 - The installed v0.9.27 APK was copied from the phone for read-only inspection. `apksigner verify --verbose --print-certs` confirmed valid v2 signing and expected signer SHA-256 `0eb25f4daac4b6d7625882e7fedab303c60b4ddf23390d03358f13d9422b6e35`. No replacement APK has been installed.
 - On resuming verification, `adb devices -l` lists no connected devices. Physical-device checks remain blocked until the Galaxy S24+ is reconnected; no app data has been cleared.
+- Candidate `6860140`: Preview `51172014623` passed 378 Android unit-test executions with zero failures/errors and one intentional live-provider skip (379 total). This includes the original AniZone timeout regression, masked-cancellation test and APIs 25/28 diagnostics coverage. The Android lint gate then failed with 15 errors: notification permission handling, ten PiP API-26 checks, the MediaSession permission-denied constant and three non-observable Compose locale reads. Regression `51172014581` also failed its Android test/lint step. Neither produced an APK or ran emulator UI checks.
+- The next candidate adds explicit PiP version guards, permission-aware notification delivery with grant/revocation tests, the typed Media3 session error constant and observable calendar locale reads. Lint is not suppressed or baselined; all Android validation remains in Actions.
 
 ## Preserved product roadmap
 

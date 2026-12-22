@@ -76,6 +76,7 @@ class EpisodeNotifier(
     }
 
     internal fun notifyAiring(item: TrackedAnime, episode: Int): Boolean {
+        if (!canNotify()) return false
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_ANIME_ID, item.mediaId)
@@ -96,10 +97,12 @@ class EpisodeNotifier(
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
 
-        return runCatching {
+        return try {
             NotificationManagerCompat.from(context).notify(item.mediaId, notification)
             true
-        }.getOrDefault(false)
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     companion object {
