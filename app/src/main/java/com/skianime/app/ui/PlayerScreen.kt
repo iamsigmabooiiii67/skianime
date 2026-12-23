@@ -17,6 +17,8 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,7 +30,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,16 +38,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -507,6 +505,8 @@ internal fun PlayerScreen(
         }
     }
 
+    val panelOpen = showControlsMenu || showSourceSheet || showSubtitleSheet || showQualitySheet ||
+        showSpeedSheet || showResizeModeSheet || showAudioSyncSheet || showEpisodeSheet
     Box(
         Modifier
             .fillMaxSize()
@@ -517,7 +517,7 @@ internal fun PlayerScreen(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                CircularProgressIndicator(color = PlayerColors.primary, strokeWidth = 3.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(
                     text = when {
@@ -529,7 +529,7 @@ internal fun PlayerScreen(
                     style = MaterialTheme.typography.bodyMedium
                 )
                 if (anime != null) {
-                    TextButton(onClick = { showSourceSheet = true }) { Text("Choose source", color = Color.White) }
+                    PlayerAction("Choose source", { showSourceSheet = true }, Modifier.padding(top = 16.dp), R.drawable.ic_player_source)
                 }
             }
 
@@ -540,8 +540,8 @@ internal fun PlayerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = Color(0xE61A1718),
+                    shape = RoundedCornerShape(22.dp),
+                    color = PlayerColors.surface,
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
                 ) {
                     Column(
@@ -562,14 +562,14 @@ internal fun PlayerScreen(
                         )
                         Spacer(Modifier.height(20.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
+                            PlayerAction("Retry", primary = true,
                                 onClick = {
-                                     failedProviders = emptySet()
-                                     if (anime == null) animeAttempt++ else loadAttempt++
+                                    failedProviders = emptySet()
+                                    if (anime == null) animeAttempt++ else loadAttempt++
                                 }
-                             ) { Text("Retry") }
-                            if (anime != null) Button(onClick = { showSourceSheet = true }) { Text("Sources") }
-                             Button(onClick = ::leavePlayer) { Text("Back") }
+                            )
+                            if (anime != null) PlayerAction("Sources", { showSourceSheet = true })
+                            PlayerAction("Back", ::leavePlayer)
                         }
                         if (anime != null) TextButton(onClick = {
                             container.settings.setAudioPreference(
@@ -581,7 +581,7 @@ internal fun PlayerScreen(
             }
 
             sources != null -> {
-                val current = sources!!
+                val current = requireNotNull(sources)
                 if (current.kind != PlaybackKind.EMBED) {
                     VideoPlayer(
                         sources = current,
@@ -610,8 +610,15 @@ internal fun PlayerScreen(
                         showPlaybackStats = showPlaybackStats,
                         title = anime?.displayTitle.orEmpty(),
                         episodeNumber = episode,
-                        controlsLocked = showControlsMenu || showSourceSheet || showSubtitleSheet ||
-                            showQualitySheet || showSpeedSheet || showResizeModeSheet || showAudioSyncSheet || showEpisodeSheet,
+                        sourceDetail = listOfNotNull(
+                            container.repo.sourceName(current.provider).takeIf { it.isNotBlank() },
+                            when {
+                                subtitles.isNotEmpty() -> selectedSubtitle?.label ?: "Subtitles off"
+                                current.subtitleType == SubtitleType.HARD -> "Hardsub"
+                                else -> null
+                            }
+                        ).joinToString("  ·  "),
+                        controlsLocked = panelOpen,
                         sleepTimer = sleepTimer,
                         touchLocked = screenLocked || ended || switchingEpisode || episodeSwitchError != null,
                         onSubtitleTracksChanged = { available, known ->
@@ -703,10 +710,11 @@ internal fun PlayerScreen(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
-                    Button(
+                    PlayerAction(
+                        label = "Settings", icon = R.drawable.ic_player_settings,
                         onClick = { showControlsMenu = true },
                         modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
-                    ) { Text("Options") }
+                    )
                 }
             }
         }
@@ -714,6 +722,7 @@ internal fun PlayerScreen(
         if (ended) {
             EpisodeEndOverlay(
                 nextEpisode = nextEpisodeNumber(),
+                title = anime?.displayTitle.orEmpty(),
                 autoplay = autoplayNextEpisode && !stopAtEpisodeEnd && !sleepTimer.expired,
                 countdownSeconds = autoplayCountdown,
                 blocked = switchingEpisode || episodeSwitchError != null || screenLocked,
@@ -753,35 +762,27 @@ internal fun PlayerScreen(
         }
 
         if (screenLocked) {
-            Button(
-                onClick = { screenLocked = false },
+            PlayerAction(
+                label = "Unlock", icon = R.drawable.ic_player_lock, onClick = { screenLocked = false },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(16.dp)
                     .focusRequester(unlockFocus)
-            ) { Text("Unlock") }
+            )
         }
 
         AnimatedVisibility(
-            visible = !screenLocked && (context.findActivity() as? MainActivity)?.pipMode != true &&
+            visible = !screenLocked && !panelOpen && (context.findActivity() as? MainActivity)?.pipMode != true &&
                 !ended && !switchingEpisode && episodeSwitchError == null && (controlsVisible || sources?.kind == PlaybackKind.EMBED),
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
+            enter = if (device.compact) EnterTransition.None else fadeIn(tween(160)),
+            exit = if (device.compact) ExitTransition.None else fadeOut(tween(120)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             val actualAudio = sources?.audio ?: audioPreference
-            val details = listOfNotNull(
-                container.repo.sourceName(sources?.provider).takeIf { it.isNotBlank() },
-                when {
-                    subtitles.isNotEmpty() -> selectedSubtitle?.label ?: "Subtitles off"
-                    sources?.subtitleType == SubtitleType.HARD -> "Hardsub"
-                    else -> null
-                }
-            )
             PlayerHeader(
-                title = anime?.displayTitle.orEmpty(), episode = episode,
-                source = details.joinToString("  ·  "), audio = actualAudio.label.takeIf { sources != null },
+                episode = episode, audio = actualAudio.label.takeIf { sources != null },
+                embeddedTitle = anime?.displayTitle?.takeIf { sources == null || sources?.kind == PlaybackKind.EMBED },
                 onBack = { if (!screenLocked) leavePlayer() },
                 onPrevious = previousEpisodeNumber()?.let { number -> { if (!screenLocked) openEpisode(number) } },
                 onNext = nextEpisodeNumber()?.let { number -> { if (!screenLocked) openEpisode(number) } },
@@ -799,65 +800,59 @@ internal fun PlayerScreen(
     if (showControlsMenu) {
         PlayerPanel("Playback settings", onDismiss = { showControlsMenu = false }) {
             if (directPlayback) {
-                PlayerPanelRow(
-                    label = "Subtitles",
-                    detail = selectedSubtitle?.label ?: if (sources?.subtitleType == SubtitleType.HARD) "Hardsub" else "Off",
-                    onClick = { showControlsMenu = false; showSubtitleSheet = true }
+                PlaybackSettingsRows(
+                    titlePreferences,
+                    subtitle = selectedSubtitle?.label ?: if (sources?.subtitleType == SubtitleType.HARD) "Hardsub" else "Off",
+                    quality = selectedHeight?.let { "${it}p" } ?: "Auto",
+                    onSubtitles = { showControlsMenu = false; showSubtitleSheet = true },
+                    onQuality = { showControlsMenu = false; showQualitySheet = true },
+                    onPictureSize = { showControlsMenu = false; showResizeModeSheet = true },
+                    onAudioSync = { showControlsMenu = false; showAudioSyncSheet = true },
+                    onSpeed = { showControlsMenu = false; showSpeedSheet = true }
                 )
-                PlayerPanelRow(
-                    label = "Video quality",
-                    detail = selectedHeight?.let { "${it}p" } ?: "Auto",
-                    onClick = { showControlsMenu = false; showQualitySheet = true }
-                )
-                PlayerPanelRow(
-                    label = "Picture size",
-                    detail = PlayerResizeMode.from(resizeMode).label,
-                    onClick = { showControlsMenu = false; showResizeModeSheet = true }
-                )
-                PlayerPanelRow(
-                    label = "Audio sync",
-                    detail = audioSyncLabel(audioOffsetMs),
-                    onClick = { showControlsMenu = false; showAudioSyncSheet = true }
-                )
-                PlayerPanelRow(
-                    label = "Playback speed",
-                    detail = speedLabel(titlePreferences.speed),
-                    onClick = { showControlsMenu = false; showSpeedSheet = true }
-                )
-                SleepTimerRow(sleepTimer)
-                AutoplayRows(container, autoplayNextEpisode, stopAtEpisodeEnd, autoplayCountdown)
             }
             PlayerPanelRow(
-                label = "Episodes",
-                detail = "${episodeNumbers.size} available",
-                onClick = { showControlsMenu = false; showEpisodeSheet = true }
-            )
-            PlayerPanelRow(
-                label = "Playback statistics",
-                detail = if (showPlaybackStats) "On" else "Off",
-                onClick = { showPlaybackStats = !showPlaybackStats }
-            )
-            PlayerPanelRow(
-                label = "Screen lock",
-                detail = if (screenLocked) "On" else "Off",
-                onClick = {
-                    screenLocked = !screenLocked
-                    showControlsMenu = false
-                }
-            )
-            PlayerPanelRow(
                 label = "Sources",
+                icon = R.drawable.ic_player_source,
                 detail = container.repo.sourceName(sources?.provider),
                 onClick = { showControlsMenu = false; showSourceSheet = true }
             )
             PlayerPanelRow(
                 label = "Audio",
-                detail = "${audioPreference.label} · tap to switch to ${if (audioPreference == AudioPreference.SUB) "Dub" else "Sub"}",
+                icon = R.drawable.ic_player_audio,
+                detail = "${audioPreference.label} · switch to ${if (audioPreference == AudioPreference.SUB) "Dub" else "Sub"}",
                 onClick = {
                     showControlsMenu = false
                     container.settings.setAudioPreference(
                         if (audioPreference == AudioPreference.SUB) AudioPreference.DUB else AudioPreference.SUB
                     )
+                }
+            )
+            PanelSection("Queue")
+            PlayerPanelRow(
+                label = "Episodes",
+                icon = R.drawable.ic_player_episodes,
+                detail = "${episodeNumbers.size} available",
+                onClick = { showControlsMenu = false; showEpisodeSheet = true }
+            )
+            if (directPlayback) {
+                SleepTimerRow(sleepTimer)
+                AutoplayRows(container, autoplayNextEpisode, stopAtEpisodeEnd, autoplayCountdown)
+            }
+            PanelSection("Player")
+            PlayerPanelRow(
+                label = "Playback statistics",
+                icon = R.drawable.ic_player_stats,
+                detail = if (showPlaybackStats) "On" else "Off",
+                onClick = { showPlaybackStats = !showPlaybackStats }
+            )
+            PlayerPanelRow(
+                label = "Screen lock",
+                icon = R.drawable.ic_player_lock,
+                detail = if (screenLocked) "On" else "Off",
+                onClick = {
+                    screenLocked = !screenLocked
+                    showControlsMenu = false
                 }
             )
         }
@@ -892,31 +887,15 @@ internal fun PlayerScreen(
     }
 
     if (showResizeModeSheet) {
-        PlayerPanel("Picture size", onDismiss = { showResizeModeSheet = false }) {
-            PlayerResizeMode.entries.forEach { mode ->
-                PlayerPanelRow(mode.label, selected = resizeMode == mode.value, onClick = {
-                    updateTitlePreferences { it.copy(resizeMode = mode.value) }
-                    showResizeModeSheet = false
-                })
-            }
+        PictureSizeSheet(resizeMode, { showResizeModeSheet = false }) { mode ->
+            updateTitlePreferences { it.copy(resizeMode = mode) }
+            showResizeModeSheet = false
         }
     }
 
     if (showAudioSyncSheet) {
-        PlayerPanel("Audio sync", onDismiss = { showAudioSyncSheet = false }) {
-            Text("Adjust audio in 50 ms steps. Positive values delay sound.", modifier = Modifier.padding(8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = {
-                    updateTitlePreferences { it.copy(audioOffsetMs = (it.audioOffsetMs - 50).coerceIn(-5_000, 5_000)) }
-                }) { Text("Earlier") }
-                Text(audioSyncLabel(audioOffsetMs), modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-                TextButton(onClick = {
-                    updateTitlePreferences { it.copy(audioOffsetMs = (it.audioOffsetMs + 50).coerceIn(-5_000, 5_000)) }
-                }) { Text("Later") }
-            }
-            TextButton(onClick = {
-                updateTitlePreferences { it.copy(audioOffsetMs = 0) }
-            }) { Text("Reset timing") }
+        AudioSyncSheet(audioOffsetMs, { showAudioSyncSheet = false }) { delta ->
+            updateTitlePreferences { it.copy(audioOffsetMs = if (delta == null) 0 else it.audioOffsetMs + delta) }
         }
     }
 
@@ -981,6 +960,7 @@ internal fun OfflinePlayerScreen(
 ) {
     val context = LocalContext.current
     val playerScope = rememberCoroutineScope()
+    val device = LocalDeviceProfile.current
     val downloads by container.downloads.entries.collectAsStateWithLifecycle()
     val audioPreference by container.settings.audioPreference.collectAsStateWithLifecycle()
     val globalPlaybackSpeed by container.settings.playbackSpeed.collectAsStateWithLifecycle()
@@ -1082,7 +1062,7 @@ internal fun OfflinePlayerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (source != null && localMediaAvailable == null) {
-                    CircularProgressIndicator(color = Color.White)
+                    CircularProgressIndicator(color = PlayerColors.primary, strokeWidth = 3.dp)
                     Text("Checking downloaded files…", color = Color.White, modifier = Modifier.padding(top = 16.dp))
                 } else {
                     Text(
@@ -1104,7 +1084,7 @@ internal fun OfflinePlayerScreen(
                         }
                     }
                 }
-                Button(onClick = onBack, modifier = Modifier.padding(top = 16.dp)) { Text("Back") }
+                PlayerAction("Back", onBack, Modifier.padding(top = 16.dp))
             }
         } else {
             var subtitles by remember(source) { mutableStateOf(source.subtitles) }
@@ -1159,6 +1139,7 @@ internal fun OfflinePlayerScreen(
             val alternateAudioDownload = verifiedDownloads.firstOrNull {
                 it.episode == entry.episode && it.audio == alternateAudio
             }
+            val panelOpen = showOptions || showSubtitles || showSpeed || showEpisodes || showPictureSize || showAudioSync
             VideoPlayer(
                 sources = source,
                 offline = true,
@@ -1195,8 +1176,8 @@ internal fun OfflinePlayerScreen(
                 showPlaybackStats = showStats,
                 title = entry.anime.displayTitle,
                 episodeNumber = entry.episode,
-                controlsLocked = showOptions || showSubtitles || showSpeed || showEpisodes || showPictureSize ||
-                    showAudioSync || screenLocked,
+                sourceDetail = "Offline" + (selectedSubtitle?.label?.let { "  ·  $it" } ?: ""),
+                controlsLocked = panelOpen || screenLocked,
                 sleepTimer = sleepTimer,
                 touchLocked = screenLocked || ended || switchingEpisode || episodeSwitchError != null,
                 onSubtitleTracksChanged = { available, known ->
@@ -1236,42 +1217,17 @@ internal fun OfflinePlayerScreen(
             )
             if (showOptions) {
                 PlayerPanel("Playback settings", onDismiss = { showOptions = false }) {
-                    PlayerPanelRow("Subtitles", selectedSubtitle?.label ?: "Off", onClick = {
-                        showOptions = false
-                        showSubtitles = true
-                    })
-                    PlayerPanelRow("Playback speed", speedLabel(speed), onClick = {
-                        showOptions = false
-                        showSpeed = true
-                    })
-                    PlayerPanelRow("Picture size", PlayerResizeMode.from(resizeMode).label, onClick = {
-                        showOptions = false
-                        showPictureSize = true
-                    })
-                    PlayerPanelRow("Audio sync", audioSyncLabel(audioOffsetMs), onClick = {
-                        showOptions = false
-                        showAudioSync = true
-                    })
-                    PlayerPanelRow("Episodes", "${verifiedEpisodes.size} downloaded", onClick = {
-                        showOptions = false
-                        showEpisodes = true
-                    })
-                    PlayerPanelRow("Playback statistics", if (showStats) "On" else "Off", onClick = {
-                        showStats = !showStats
-                    })
-                    PlayerPanelRow("Screen lock", if (screenLocked) "On" else "Off", onClick = {
-                        screenLocked = !screenLocked
-                        showOptions = false
-                    })
-                    Text(
-                        "Playing a downloaded episode",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(8.dp)
+                    PlaybackSettingsRows(
+                        titlePreferences, selectedSubtitle?.label ?: "Off",
+                        onSubtitles = { showOptions = false; showSubtitles = true },
+                        onSpeed = { showOptions = false; showSpeed = true },
+                        onPictureSize = { showOptions = false; showPictureSize = true },
+                        onAudioSync = { showOptions = false; showAudioSync = true }
                     )
                     PlayerPanelRow(
                         "Audio",
                         "${entry.audio.label} · ${if (alternateAudioDownload == null) "no ${alternateAudio.label} download" else "switch to ${alternateAudio.label}"}",
+                        icon = R.drawable.ic_player_audio,
                         onClick = {
                             alternateAudioDownload?.let { download ->
                                 switchToDownload(download.id, alternateAudio, saveCurrent = !ended)
@@ -1279,8 +1235,21 @@ internal fun OfflinePlayerScreen(
                             }
                         }
                     )
+                    PanelSection("Downloads")
+                    PlayerPanelRow("Episodes", "${verifiedEpisodes.size} downloaded", icon = R.drawable.ic_player_episodes, onClick = {
+                        showOptions = false
+                        showEpisodes = true
+                    })
                     SleepTimerRow(sleepTimer)
                     AutoplayRows(container, autoplayNextEpisode, stopAtEpisodeEnd, autoplayCountdown)
+                    PanelSection("Player")
+                    PlayerPanelRow("Playback statistics", if (showStats) "On" else "Off", icon = R.drawable.ic_player_stats, onClick = {
+                        showStats = !showStats
+                    })
+                    PlayerPanelRow("Screen lock", if (screenLocked) "On" else "Off", icon = R.drawable.ic_player_lock, onClick = {
+                        screenLocked = !screenLocked
+                        showOptions = false
+                    })
                 }
             }
             if (showSpeed) {
@@ -1294,30 +1263,14 @@ internal fun OfflinePlayerScreen(
                 )
             }
             if (showPictureSize) {
-                PlayerPanel("Picture size", onDismiss = { showPictureSize = false }) {
-                    PlayerResizeMode.entries.forEach { mode ->
-                        PlayerPanelRow(mode.label, selected = resizeMode == mode.value, onClick = {
-                            updateTitlePreferences { it.copy(resizeMode = mode.value) }
-                            showPictureSize = false
-                        })
-                    }
+                PictureSizeSheet(resizeMode, { showPictureSize = false }) { mode ->
+                    updateTitlePreferences { it.copy(resizeMode = mode) }
+                    showPictureSize = false
                 }
             }
             if (showAudioSync) {
-                PlayerPanel("Audio sync", onDismiss = { showAudioSync = false }) {
-                    Text("Adjust audio in 50 ms steps. Positive values delay sound.", modifier = Modifier.padding(8.dp))
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = {
-                            updateTitlePreferences { it.copy(audioOffsetMs = it.audioOffsetMs - 50) }
-                        }) { Text("Earlier") }
-                        Text(audioSyncLabel(audioOffsetMs), modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-                        TextButton(onClick = {
-                            updateTitlePreferences { it.copy(audioOffsetMs = it.audioOffsetMs + 50) }
-                        }) { Text("Later") }
-                    }
-                    TextButton(onClick = {
-                        updateTitlePreferences { it.copy(audioOffsetMs = 0) }
-                    }) { Text("Reset timing") }
+                AudioSyncSheet(audioOffsetMs, { showAudioSync = false }) { delta ->
+                    updateTitlePreferences { it.copy(audioOffsetMs = if (delta == null) 0 else it.audioOffsetMs + delta) }
                 }
             }
             if (showEpisodes) {
@@ -1335,6 +1288,7 @@ internal fun OfflinePlayerScreen(
             if (ended) {
                 EpisodeEndOverlay(
                     nextEpisode = nextDownload?.episode,
+                    title = entry.anime.displayTitle,
                     autoplay = autoplayNextEpisode && !stopAtEpisodeEnd && !sleepTimer.expired,
                     countdownSeconds = autoplayCountdown,
                     blocked = switchingEpisode || episodeSwitchError != null || screenLocked,
@@ -1365,14 +1319,14 @@ internal fun OfflinePlayerScreen(
                 )
             }
             if (screenLocked) {
-                Button(
-                    onClick = { screenLocked = false },
+                PlayerAction(
+                    label = "Unlock", icon = R.drawable.ic_player_lock, onClick = { screenLocked = false },
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .focusRequester(unlockFocus)
                         .statusBarsPadding()
                         .padding(16.dp)
-                    ) { Text("Unlock") }
+                )
             }
             if (switchingEpisode || episodeSwitchError != null) {
                 Surface(
@@ -1398,15 +1352,14 @@ internal fun OfflinePlayerScreen(
                 }
             }
             AnimatedVisibility(
-                visible = controlsVisible && !screenLocked && !ended && !switchingEpisode && episodeSwitchError == null &&
+                visible = controlsVisible && !panelOpen && !screenLocked && !ended && !switchingEpisode && episodeSwitchError == null &&
                     (LocalContext.current.findActivity() as? MainActivity)?.pipMode != true,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(150)),
+                enter = if (device.compact) EnterTransition.None else fadeIn(tween(160)),
+                exit = if (device.compact) ExitTransition.None else fadeOut(tween(120)),
                 modifier = Modifier.align(Alignment.TopStart)
             ) {
                 PlayerHeader(
-                    title = entry.anime.displayTitle, episode = entry.episode,
-                    source = "Offline" + (selectedSubtitle?.label?.let { "  ·  $it" } ?: ""),
+                    episode = entry.episode,
                     audio = entry.audio.label,
                     onBack = { if (!screenLocked) onBack() },
                     onPrevious = previousDownload?.let { download -> { switchToDownload(download.id, saveCurrent = !ended) } },
@@ -1453,6 +1406,7 @@ internal fun PlayerWindowEffects() {
 @Composable
 internal fun EpisodeEndOverlay(
     nextEpisode: Int?,
+    title: String = "",
     autoplay: Boolean = false,
     countdownSeconds: Int = 5,
     blocked: Boolean = false,
@@ -1473,41 +1427,10 @@ internal fun EpisodeEndOverlay(
         currentOnNext()
     }
     if (blocked) return
-    val primaryFocus = remember { FocusRequester() }
-    val tv = LocalDeviceProfile.current.tv
-    LaunchedEffect(tv, nextEpisode) { if (tv) primaryFocus.requestFocus() }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text(
-                text = if (nextEpisode == null) "Episode finished" else "Up next · Episode $nextEpisode",
-                color = Color.White,
-                style = MaterialTheme.typography.titleLarge
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onReplay, modifier = if (nextEpisode == null) Modifier.focusRequester(primaryFocus) else Modifier) {
-                    Text("Replay")
-                }
-                if (nextEpisode != null) {
-                    Button(onClick = { cancelled = true; onNext() }, modifier = Modifier.focusRequester(primaryFocus)) {
-                        Text(if (countdownActive) "Next episode (${secondsLeft}s)" else "Next episode")
-                    }
-                }
-            }
-            if (countdownActive) {
-                TextButton(onClick = { cancelled = true }) {
-                    Text("Cancel autoplay", color = Color.White)
-                }
-            }
-        }
-    }
+    EpisodeEndCard(
+        title, nextEpisode, secondsLeft.takeIf { countdownActive }, countdownSeconds,
+        onReplay = onReplay, onNext = { cancelled = true; onNext() }, onCancel = { cancelled = true }
+    )
 }
 
 @OptIn(UnstableApi::class)
@@ -1546,6 +1469,7 @@ internal fun VideoPlayer(
     showPlaybackStats: Boolean = false,
     title: String = "",
     episodeNumber: Int? = null,
+    sourceDetail: String = "",
     onReduceQuality: () -> Unit = {},
     controlsLocked: Boolean = false,
     sleepTimer: PlaybackSleepTimer,
@@ -1934,6 +1858,7 @@ internal fun VideoPlayer(
                 frame.bind(exoPlayer, touchLocked, controlsLocked, inPip, playbackActive)
                 view.applyCaptionStyle(subtitlePreferences.scale, subtitlePreferences.background)
                 view.setControllerAnimationEnabled(!inPip && !device.compact)
+                view.setEpisodeInfo(title, episodeNumber, sourceDetail)
                 view.setSpeedShortcut(playbackSpeed, onPlaybackSpeed != null)
                 view.onSpeed = {
                     if (owner.isActive && !currentTouchLocked && !currentControlsLocked) onPlaybackSpeed?.invoke()
@@ -1992,34 +1917,17 @@ internal fun VideoPlayer(
             )
         }
 
-        AnimatedVisibility(
-            visible = playbackActive && !inPip && !touchLocked && !controlsLocked &&
-                nativeControlsVisible && skipIntervals.isNotEmpty(),
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 104.dp)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                skipIntervals.forEach { interval ->
-                    Text(
-                        text = "${if (interval.type == "op") "Intro" else "Outro"} ${skipTime(interval.startSeconds)}-${skipTime(interval.endSeconds)}",
-                        color = Color(if (interval.type == "op") SkipTimeBar.INTRO_COLOR else SkipTimeBar.OUTRO_COLOR),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-        }
-
         activeSkip?.takeUnless {
             device.tv || inPip || touchLocked || controlsLocked || !playbackActive || nativeControlsVisible
         }?.let { interval ->
             val skipKey = "${interval.type}:${interval.startSeconds}"
             if (skipKey !in skippedSegments) {
-                Button(
+                PlayerAction(
+                    label = if (interval.type == "op") "Skip opening" else "Skip ending",
+                    icon = R.drawable.ic_player_skip,
+                    primary = true,
                     onClick = {
-                        if (!owner.isActive || currentTouchLocked || currentControlsLocked) return@Button
+                        if (!owner.isActive || currentTouchLocked || currentControlsLocked) return@PlayerAction
                         skippedSegments = skippedSegments + skipKey
                         exoPlayer.seekTo((interval.endSeconds * 1000).toLong())
                         activeSkip = null
@@ -2027,40 +1935,21 @@ internal fun VideoPlayer(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 24.dp, bottom = 76.dp)
-                ) {
-                    Text(if (interval.type == "op") "Skip opening" else "Skip ending")
-                }
-            }
-        }
-
-        if (!gestureFeedback.isNullOrBlank() || holdFastForward || seekDirection != 0) {
-            Surface(
-                modifier = Modifier
-                    .align(
-                        if (holdFastForward || seekDirection > 0) {
-                            Alignment.CenterEnd
-                        } else {
-                            Alignment.CenterStart
-                        }
-                    )
-                    .padding(horizontal = 32.dp),
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.6f),
-                contentColor = Color.White
-            ) {
-                Text(
-                    text = gestureFeedback ?: if (holdFastForward) "2x" else
-                        "${if (seekDirection > 0) "+" else "−"}${seekIntervalSeconds}s",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
                 )
             }
         }
 
         if (playbackActive && !inPip && !controlsLocked && !touchLocked) {
+            if (!gestureFeedback.isNullOrBlank() || holdFastForward || seekDirection != 0) {
+                GestureCue(
+                    gestureFeedback ?: if (holdFastForward) "2x" else
+                        "${if (seekDirection > 0) "+" else "−"}${seekIntervalSeconds}s",
+                    seekDirection, holdFastForward
+                )
+            }
             PlaybackStatus(phase, nativeControlsVisible)
             if (showPlaybackStats) {
-                PlaybackStats(exoPlayer, owner.items, phase, nativeControlsVisible, reducedQuality,
+                PlaybackStats(exoPlayer, owner.items, phase, positionChange, nativeControlsVisible, reducedQuality,
                     route = when {
                         offline -> "Offline"
                         relayUrl.isBlank() -> "Direct"
@@ -2285,57 +2174,33 @@ private fun SubtitleSheet(
     val settings = remember(context) { (context.applicationContext as com.skianime.app.SkianimeApp).container.settings }
     val prefs by settings.subtitles.collectAsStateWithLifecycle()
     PlayerPanel("Subtitles", onDismiss) {
-            val label = playbackAudioLabel(AudioPreference.SUB, subtitleType, subtitles.isNotEmpty(), tracksKnown)
-            Text(label, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Size", modifier = Modifier.weight(1f))
-                TextButton(onClick = { settings.setSubtitles(prefs.copy(scale = prefs.scale - 0.1f)) }) { Text("Smaller") }
-                Text("${(prefs.scale * 100).toInt()}%")
-                TextButton(onClick = { settings.setSubtitles(prefs.copy(scale = prefs.scale + 0.1f)) }) { Text("Larger") }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Dark background", modifier = Modifier.weight(1f))
-                Switch(checked = prefs.background, onCheckedChange = { settings.setSubtitles(prefs.copy(background = it)) })
-            }
-            Text("Timing", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { settings.setSubtitles(prefs.copy(offsetMs = prefs.offsetMs - 250)) }) { Text("Earlier") }
-                Text("${prefs.offsetMs / 1000.0}s", modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-                TextButton(onClick = { settings.setSubtitles(prefs.copy(offsetMs = prefs.offsetMs + 250)) }) { Text("Later") }
-            }
-            TextButton(onClick = { settings.setSubtitles(prefs.copy(offsetMs = 0)) }) { Text("Reset timing") }
-            if (subtitles.isNotEmpty()) {
-                SubtitleRow("Off", detail = "Disable soft subtitles", selected = selected == null) {
-                    onSelect(null)
-                }
-            }
-            if (subtitles.isEmpty() && label.endsWith(SubtitleType.HARD.label)) {
-                Text(
-                    "Hardsubs are part of the video and cannot be switched off.",
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
-                )
-            }
-            subtitles.forEach { subtitle ->
-                val label = subtitle.label.ifBlank { subtitle.language }
-                val detail = subtitle.language
-                    .takeIf { it.isNotBlank() && !label.contains(it, ignoreCase = true) }
-                SubtitleRow(
-                    label = label,
-                    detail = detail,
-                    selected = selected == subtitle
-                ) { onSelect(subtitle) }
-            }
+        val type = playbackAudioLabel(AudioPreference.SUB, subtitleType, subtitles.isNotEmpty(), tracksKnown)
+        PanelSection(type)
+        if (subtitles.isEmpty() && type.endsWith(SubtitleType.HARD.label)) {
+            Text("Hardsubs are part of the video and cannot be switched off.",
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+        }
+        if (subtitles.isNotEmpty()) {
+            PlayerPanelRow("Off", selected = selected == null, onClick = { onSelect(null) })
+        }
+        subtitles.forEach { subtitle ->
+            val label = subtitle.label.ifBlank { subtitle.language }
+            val detail = subtitle.language.takeIf { it.isNotBlank() && !label.contains(it, ignoreCase = true) }
+            PlayerPanelRow(label, detail, selected = selected == subtitle, onClick = { onSelect(subtitle) })
+        }
+        PanelSection("Appearance")
+        PlayerAdjustment("${(prefs.scale * 100).toInt()}%", "Smaller", "Larger",
+            onLess = { settings.setSubtitles(prefs.copy(scale = prefs.scale - 0.1f)) },
+            onMore = { settings.setSubtitles(prefs.copy(scale = prefs.scale + 0.1f)) })
+        PlayerPanelRow("Dark background", if (prefs.background) "On" else "Off", selected = prefs.background,
+            onClick = { settings.setSubtitles(prefs.copy(background = !prefs.background)) })
+        PanelSection("Timing")
+        PlayerAdjustment("${prefs.offsetMs / 1000.0}s", "Earlier", "Later",
+            onLess = { settings.setSubtitles(prefs.copy(offsetMs = prefs.offsetMs - 250)) },
+            onMore = { settings.setSubtitles(prefs.copy(offsetMs = prefs.offsetMs + 250)) })
+        PlayerPanelRow("Reset timing", icon = R.drawable.ic_player_replay,
+            onClick = { settings.setSubtitles(prefs.copy(offsetMs = 0)) })
     }
-}
-
-@Composable
-private fun SubtitleRow(
-    label: String,
-    selected: Boolean,
-    detail: String? = null,
-    onClick: () -> Unit
-) {
-    PlayerPanelRow(label = label, detail = detail, selected = selected, onClick = onClick)
 }
 
 @Composable
@@ -2396,7 +2261,7 @@ private fun markEpisodeFinished(container: AppContainer, anime: Anime, episode: 
 internal fun speedLabel(speed: Float): String =
     if (speed == speed.toInt().toFloat()) "${speed.toInt()}x" else "${speed}x"
 
-private fun audioSyncLabel(offsetMs: Int): String = when {
+internal fun audioSyncLabel(offsetMs: Int): String = when {
     offsetMs == 0 -> "0 ms"
     offsetMs > 0 -> "+${offsetMs} ms"
     else -> "−${-offsetMs} ms"
@@ -2405,11 +2270,6 @@ private fun audioSyncLabel(offsetMs: Int): String = when {
 internal fun seekPositionLabel(positionMs: Long): String {
     val seconds = (positionMs.coerceAtLeast(0) / 1000)
     return "%d:%02d".format(seconds / 60, seconds % 60)
-}
-
-private fun skipTime(seconds: Double): String {
-    val total = seconds.toLong().coerceAtLeast(0)
-    return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
 }
 
 private fun subtitleMime(subtitle: Subtitle): String {

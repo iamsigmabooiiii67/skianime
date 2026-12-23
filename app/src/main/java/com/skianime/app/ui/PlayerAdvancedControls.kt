@@ -1,42 +1,52 @@
 package com.skianime.app.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.skianime.app.R
 
 internal enum class PlayerResizeMode(val label: String, val value: Int) {
     FIT("Fit", 0),
@@ -51,58 +61,61 @@ internal enum class PlayerResizeMode(val label: String, val value: Int) {
 
 @Composable
 internal fun PlayerHeader(
-    title: String,
     episode: Int,
-    source: String,
     audio: String?,
     onBack: () -> Unit,
     onPrevious: (() -> Unit)?,
     onNext: (() -> Unit)?,
     onEpisodes: () -> Unit,
-    onAudio: (() -> Unit)?
+    onAudio: (() -> Unit)?,
+    embeddedTitle: String? = null
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().background(Brush.verticalGradient(
-        listOf(Color(0xEB09080B), Color(0x9909080B), Color.Transparent)
-    )).statusBarsPadding()) {
+    val shade = remember { Brush.verticalGradient(listOf(Color(0xE507060E), Color(0x8407060E), Color.Transparent)) }
+    BoxWithConstraints(Modifier.fillMaxWidth().background(shade).displayCutoutPadding().statusBarsPadding()) {
         val compact = maxWidth < 560.dp
+        val showWordmark = maxWidth >= 440.dp
+        val gutter = dimensionResource(R.dimen.player_gutter)
+        val edge = dimensionResource(R.dimen.player_edge)
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 8.dp else 20.dp)
-                .padding(top = 10.dp, bottom = 26.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp),
+            Modifier.fillMaxWidth().padding(start = gutter - 12.dp, end = gutter, top = edge, bottom = 34.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val back = remember { MutableInteractionSource() }
-            val backFocused by back.collectIsFocusedAsState()
-            IconButton(
-                onClick = onBack, interactionSource = back,
-                modifier = Modifier.background(Color(0x801B171C), CircleShape)
-                    .border(2.dp, if (backFocused) Color.White else Color.Transparent, CircleShape)
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+            HeaderAction("Back", onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(26.dp))
             }
-            Column(Modifier.weight(1f)) {
-                Text(title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium)
-                if (source.isNotBlank()) Text(source, color = Color(0xFFE4DAE0), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+            if (!compact) {
+                Spacer(Modifier.padding(start = 6.dp, end = 18.dp).width(1.dp).height(22.dp).background(Color(0x60FFFFFF)))
             }
-            PlayerEpisodeControls(
-                episode, onPrevious != null, onNext != null, { onPrevious?.invoke() }, onEpisodes, { onNext?.invoke() },
-                modifier = Modifier.background(Color(0xB31B171C), CircleShape),
-                compact = compact
-            )
+            Box(Modifier.weight(1f)) {
+                if (!embeddedTitle.isNullOrEmpty()) {
+                    Text("$embeddedTitle  ·  E$episode", color = Color.White, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 8.dp))
+                } else if (showWordmark) {
+                    Text(buildAnnotatedString {
+                        append("ski")
+                        withStyle(SpanStyle(color = PlayerColors.primary)) { append("anime") }
+                    }, color = Color.White, fontSize = 22.sp, letterSpacing = (-0.8).sp, fontWeight = FontWeight.Black,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Row(Modifier.focusGroup(), verticalAlignment = Alignment.CenterVertically) {
+                if (!compact) HeaderAction("Previous episode", onPrevious) {
+                    Icon(painterResource(R.drawable.ic_player_next), null, Modifier.scale(-1f, 1f))
+                }
+                HeaderAction("Select episode $episode", onEpisodes) {
+                    Icon(painterResource(R.drawable.ic_player_episodes), null)
+                    Text(if (compact) "E$episode" else "Episodes", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+                if (!compact) HeaderAction("Next episode", onNext) {
+                    Icon(painterResource(R.drawable.ic_player_next), null)
+                }
+            }
             if (audio != null) {
-                val audioInteraction = remember { MutableInteractionSource() }
-                val focused by audioInteraction.collectIsFocusedAsState()
-                Surface(
-                    onClick = { onAudio?.invoke() }, enabled = onAudio != null,
-                    interactionSource = audioInteraction, shape = CircleShape,
-                    color = Color(0xD4402330), contentColor = Color(0xFFFFBED5),
-                    modifier = Modifier.border(2.dp, if (focused) Color.White else Color.Transparent, CircleShape)
-                        .semantics { contentDescription = if (onAudio != null) "Audio: $audio. Switch audio" else "Audio: $audio" }
-                ) {
-                    Text(audio, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 14.dp))
+                Spacer(Modifier.width(if (compact) 6.dp else 16.dp))
+                HeaderAction(if (onAudio == null) "Audio: $audio" else "Audio: $audio. Switch audio", onAudio,
+                    highlighted = true) {
+                    Icon(painterResource(R.drawable.ic_player_audio), null, Modifier.size(19.dp), tint = PlayerColors.primary)
+                    Text(audio, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
             }
         }
@@ -110,74 +123,32 @@ internal fun PlayerHeader(
 }
 
 @Composable
-internal fun PlayerEpisodeControls(
-    episode: Int,
-    previousAvailable: Boolean,
-    nextAvailable: Boolean,
-    onPrevious: () -> Unit,
-    onSelect: () -> Unit,
-    onNext: () -> Unit,
-    modifier: Modifier = Modifier,
-    compact: Boolean = false
+private fun HeaderAction(
+    label: String,
+    action: (() -> Unit)?,
+    highlighted: Boolean = false,
+    content: @Composable RowScope.() -> Unit
 ) {
-    Row(
-        modifier = modifier.focusGroup(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        onClick = { action?.invoke() }, enabled = action != null, interactionSource = interaction, shape = shape,
+        color = when {
+            focused -> PlayerColors.secondaryContainer
+            highlighted -> Color(0x800B0812)
+            else -> Color.Transparent
+        },
+        contentColor = if (action == null && !highlighted) Color(0x77FFFFFF) else Color.White,
+        modifier = Modifier.then(when {
+            focused -> Modifier.border(2.dp, PlayerColors.primary, shape)
+            highlighted -> Modifier.border(1.dp, Color(0x42FFFFFF), shape)
+            else -> Modifier
+        }).semantics { contentDescription = label; role = Role.Button }
     ) {
-        val previousInteraction = remember { MutableInteractionSource() }
-        val previousFocused by previousInteraction.collectIsFocusedAsState()
-        if (!compact) IconButton(
-            onClick = onPrevious,
-            enabled = previousAvailable,
-            interactionSource = previousInteraction,
-            modifier = Modifier.size(48.dp).border(
-                2.dp,
-                if (previousFocused) Color.White else Color.Transparent,
-                CircleShape
-            ).semantics {
-                contentDescription = "Previous episode"
-                role = Role.Button
-            }
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null,
-                tint = if (previousAvailable) Color.White else Color(0x75FFFFFF))
-        }
-        val selectInteraction = remember { MutableInteractionSource() }
-        val selectFocused by selectInteraction.collectIsFocusedAsState()
-        TextButton(
-            onClick = onSelect,
-            interactionSource = selectInteraction,
-            modifier = Modifier.border(
-                2.dp,
-                if (selectFocused) Color.White else Color.Transparent,
-                CircleShape
-            ).semantics {
-                contentDescription = "Select episode $episode"
-                role = Role.Button
-            },
-            colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
-        ) {
-            Text(if (compact) "Ep. $episode" else "Episode $episode", maxLines = 1)
-        }
-        val nextInteraction = remember { MutableInteractionSource() }
-        val nextFocused by nextInteraction.collectIsFocusedAsState()
-        if (!compact) IconButton(
-            onClick = onNext,
-            enabled = nextAvailable,
-            interactionSource = nextInteraction,
-            modifier = Modifier.size(48.dp).border(
-                2.dp,
-                if (nextFocused) Color.White else Color.Transparent,
-                CircleShape
-            ).semantics {
-                contentDescription = "Next episode"
-                role = Role.Button
-            }
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null,
-                tint = if (nextAvailable) Color.White else Color(0x75FFFFFF))
-        }
+        Row(Modifier.height(48.dp).padding(horizontal = if (highlighted) 16.dp else 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
 

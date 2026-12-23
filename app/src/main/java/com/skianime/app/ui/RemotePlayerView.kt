@@ -7,6 +7,8 @@ import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import androidx.annotation.OptIn
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
@@ -33,8 +35,14 @@ internal class RemotePlayerView @JvmOverloads constructor(
     private var controlsLocked = false
     private var restoreFocus = R.id.playback_options
     private val speedButton = findViewById<Button>(R.id.playback_speed)
+    private val console = findViewById<View>(R.id.player_console)
+    private var shortcutWidth = -1
     private val timeBar = findViewById<SkipTimeBar>(androidx.media3.ui.R.id.exo_progress)
     private val skipButton = findViewById<Button>(R.id.skip_segment)
+    private val episodeLabel = findViewById<TextView>(R.id.player_episode)
+    private val titleLabel = findViewById<TextView>(R.id.player_title)
+    private val sourceLabel = findViewById<TextView>(R.id.player_source)
+    private var currentEpisode: Int? = null
     private var skipType: String? = null
     private var captionScale = Float.NaN
     private var captionBackground = false
@@ -53,7 +61,57 @@ internal class RemotePlayerView @JvmOverloads constructor(
             onSpeed()
         }
         skipButton?.setOnClickListener { onSkipSegment() }
+        val metadata = findViewById<View>(R.id.player_metadata)
+        val preview = findViewById<TextView>(R.id.scrub_preview)
+        timeBar?.onPreview = { label ->
+            metadata.visibility = if (label == null) View.VISIBLE else View.INVISIBLE
+            preview.visibility = if (label == null) View.GONE else View.VISIBLE
+            preview.text = label
+        }
+        val gutter = console.paddingLeft
+        val edge = console.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(console) { view, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.navigationBars())
+            view.setPadding(gutter + safe.left, view.paddingTop, gutter + safe.right, edge + safe.bottom)
+            insets
+        }
         setSeekSeconds((SEEK_INCREMENT_MS / 1000).toInt())
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val available = MeasureSpec.getSize(widthMeasureSpec) - console.paddingLeft - console.paddingRight
+        if (available != shortcutWidth) {
+            shortcutWidth = available
+            fitShortcuts(available)
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    fun setEpisodeInfo(title: String, episode: Int?, source: String) {
+        if (episode != currentEpisode) {
+            currentEpisode = episode
+            episodeLabel.text = episode?.let { context.getString(R.string.playback_episode, it) }
+        }
+        episodeLabel.visibility = if (episode == null) View.GONE else View.VISIBLE
+        if (titleLabel.text != title) titleLabel.text = title
+        if (sourceLabel.text != source) sourceLabel.text = source
+    }
+
+    private fun fitShortcuts(widthPx: Int) {
+        val density = resources.displayMetrics.density
+        val width = widthPx / density
+        val showLabels = width >= 440 + 176 * resources.configuration.fontScale
+        val gap = (8 * density).toInt()
+        fun label(id: Int, text: Int) {
+            val button = findViewById<Button>(id)
+            button.text = if (showLabels) context.getString(text) else ""
+            button.compoundDrawablePadding = if (showLabels) gap else 0
+        }
+        label(R.id.playback_options, R.string.playback_options_short)
+        label(R.id.playback_subtitles, R.string.playback_subtitles)
+        val gauge = width >= 420
+        speedButton?.setCompoundDrawablesRelativeWithIntrinsicBounds(if (gauge) R.drawable.ic_player_speed else 0, 0, 0, 0)
+        speedButton?.compoundDrawablePadding = if (gauge) gap else 0
     }
 
     fun setSeekSeconds(seconds: Int) {
@@ -91,6 +149,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
         if (controlsLocked == locked) return
         val wasLocked = controlsLocked
         controlsLocked = locked
+        console.visibility = if (locked) View.INVISIBLE else View.VISIBLE
         controllerShowTimeoutMs = if (locked) 0 else 4000
         handledKeys.clear()
         if (locked) {
@@ -189,35 +248,12 @@ internal class RemotePlayerView @JvmOverloads constructor(
     private fun focusHorizontally(right: Boolean): Boolean {
         val focused = findFocus()?.id ?: return false
         var index = bottomRow.indexOf(focused)
-        if (index >= 0) {
-            while (true) {
-                index += if (right) 1 else -1
-                if (index !in bottomRow.indices) return true
-                if (isFocusableControl(bottomRow[index])) return focusControl(bottomRow[index])
-            }
+        if (index < 0) return false
+        while (true) {
+            index += if (right) 1 else -1
+            if (index !in bottomRow.indices) return true
+            if (isFocusableControl(bottomRow[index])) return focusControl(bottomRow[index])
         }
-        val target = when (focused) {
-            androidx.media3.ui.R.id.exo_rew -> if (right) {
-                androidx.media3.ui.R.id.exo_play_pause
-            } else {
-                return true
-            }
-
-            androidx.media3.ui.R.id.exo_play_pause -> if (right) {
-                androidx.media3.ui.R.id.exo_ffwd
-            } else {
-                androidx.media3.ui.R.id.exo_rew
-            }
-
-            androidx.media3.ui.R.id.exo_ffwd -> if (right) {
-                return true
-            } else {
-                androidx.media3.ui.R.id.exo_play_pause
-            }
-
-            else -> return false
-        }
-        return focusControl(target)
     }
 
     private fun activateControl(event: KeyEvent, current: Player, directControl: Boolean): Boolean {
@@ -235,46 +271,24 @@ internal class RemotePlayerView @JvmOverloads constructor(
 
     private fun focusVertically(down: Boolean): Boolean {
         val focused = findFocus()?.id
-        val target = if (down) {
-            when (focused) {
-                id,
-                androidx.media3.ui.R.id.exo_rew,
-                androidx.media3.ui.R.id.exo_play_pause,
-                androidx.media3.ui.R.id.exo_ffwd -> androidx.media3.ui.R.id.exo_progress
-
-                androidx.media3.ui.R.id.exo_progress -> bottomControlId() ?: return false
-                R.id.skip_segment,
-                R.id.playback_speed,
-                R.id.playback_subtitles,
-                R.id.playback_options -> return false
-
-                else -> androidx.media3.ui.R.id.exo_progress
-            }
-        } else {
-            when (focused) {
-                id,
-                androidx.media3.ui.R.id.exo_progress -> androidx.media3.ui.R.id.exo_play_pause
-
-                R.id.skip_segment,
-                R.id.playback_speed,
-                R.id.playback_subtitles,
-                R.id.playback_options -> androidx.media3.ui.R.id.exo_progress
-
-                androidx.media3.ui.R.id.exo_rew,
-                androidx.media3.ui.R.id.exo_play_pause,
-                androidx.media3.ui.R.id.exo_ffwd -> return false
-
+        val target = when (focused) {
+            id, null -> if (down) androidx.media3.ui.R.id.exo_progress else androidx.media3.ui.R.id.exo_play_pause
+            androidx.media3.ui.R.id.exo_progress -> when {
+                down -> bottomControlId() ?: return false
+                isFocusableControl(R.id.skip_segment) -> R.id.skip_segment
                 else -> return false
             }
+            R.id.skip_segment -> if (down) androidx.media3.ui.R.id.exo_progress else return false
+            else -> if (!down) androidx.media3.ui.R.id.exo_progress else return false
         }
         return focusControl(target)
     }
 
     private fun bottomControlId(): Int? = sequenceOf(
-        R.id.skip_segment,
         R.id.playback_options,
         R.id.playback_speed,
-        R.id.playback_subtitles
+        R.id.playback_subtitles,
+        androidx.media3.ui.R.id.exo_play_pause
     ).firstOrNull { isFocusableControl(it) }
 
     private fun isFocusableControl(id: Int): Boolean {
@@ -313,6 +327,9 @@ internal class RemotePlayerView @JvmOverloads constructor(
 
     companion object {
         const val SEEK_INCREMENT_MS = 10_000L
-        private val bottomRow = intArrayOf(R.id.skip_segment, R.id.playback_speed, R.id.playback_subtitles, R.id.playback_options)
+        private val bottomRow = intArrayOf(
+            androidx.media3.ui.R.id.exo_play_pause, androidx.media3.ui.R.id.exo_rew, androidx.media3.ui.R.id.exo_ffwd,
+            R.id.playback_speed, R.id.playback_subtitles, R.id.playback_options
+        )
     }
 }

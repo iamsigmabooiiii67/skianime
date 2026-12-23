@@ -5,9 +5,13 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
+import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.annotation.OptIn
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -18,6 +22,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -48,6 +53,7 @@ import com.skianime.app.data.Anime
 import com.skianime.app.data.Episode
 import com.skianime.app.data.EpisodeSources
 import com.skianime.app.data.PlaybackKind
+import com.skianime.app.data.PlayerTitlePreferences
 import com.skianime.app.data.SkipInterval
 import com.skianime.app.deviceProfile
 import com.skianime.app.ui.theme.LocalDeviceProfile
@@ -113,36 +119,60 @@ class PlayerPanelTest {
         val source = EpisodeSources(file.toURI().toString(), "", emptyList(), emptyList(), PlaybackKind.PROGRESSIVE)
         val timer = PlaybackSleepTimer()
         val speed = mutableStateOf(1f)
-        val sheet = mutableStateOf(false)
+        val sheet = mutableStateOf<String?>(null)
+        val ended = mutableStateOf(false)
         val restart = mutableIntStateOf(0)
         val starts = AtomicInteger()
         val ends = AtomicInteger()
         val failure = AtomicReference<String>()
         val progress = AtomicLong(-1)
         val firstFrame = AtomicLong(-1)
+        rule.runOnUiThread { rule.activity.enableEdgeToEdge() }
         val start = SystemClock.elapsedRealtime()
         rule.setContent {
             SkianimeTheme {
                 CompositionLocalProvider(LocalDeviceProfile provides device) {
-                    Box(Modifier.fillMaxSize()) {
+                    PlayerWindowEffects()
+                    Box(Modifier.fillMaxSize().background(Color.Black)) {
                         VideoPlayer(
+                            title = "Evening Tide", episodeNumber = 12, sourceDetail = "Offline  ·  English",
                             sources = source, selectedSubtitle = null, playbackSpeed = speed.value,
                             selectedVideoQualityId = null, onVideoQualitiesChanged = {}, relayUrl = "", relayToken = "",
-                            skipIntervals = listOf(SkipInterval("op", 0.0, 8.0)), autoSkipOpenings = false,
+                            skipIntervals = listOf(SkipInterval("op", 0.0, 8.0), SkipInterval("ed", 19.0, 23.5)), autoSkipOpenings = false,
                             autoSkipEndings = false, resumePositionMs = 2_000, restartToken = restart.intValue,
                             onControlsVisible = {}, onProgress = { position, _ -> progress.set(position) },
                             onStarted = {
                                 firstFrame.compareAndSet(-1L, SystemClock.elapsedRealtime() - start)
                                 starts.incrementAndGet()
                             },
-                            onFinished = { ends.incrementAndGet() }, onError = { message, _ -> failure.set(message) },
-                            onPlaybackSpeed = { sheet.value = true }, onPlaybackOptions = {}, onPlaybackSubtitles = {},
-                            offline = true, sleepTimer = timer, seekIntervalSeconds = 5, controlsLocked = sheet.value,
+                            onFinished = { ended.value = true; ends.incrementAndGet() }, onError = { message, _ -> failure.set(message) },
+                            onPlaybackSpeed = { sheet.value = "speed" }, onPlaybackOptions = { sheet.value = "settings" }, onPlaybackSubtitles = {},
+                            offline = true, sleepTimer = timer, seekIntervalSeconds = 5, controlsLocked = sheet.value != null,
+                            touchLocked = ended.value,
                             showPlaybackStats = speed.value != 1f, modifier = Modifier.fillMaxSize()
                         )
-                        PlayerHeader("Evening tide", 12, "Offline  ·  English", "Sub", {}, {}, {}, {}, {})
+                        if (ended.value) {
+                            EpisodeEndOverlay(13, title = "Evening Tide", onReplay = {
+                                ended.value = false
+                                restart.intValue++
+                            }, onNext = {})
+                        } else if (sheet.value == null) {
+                            PlayerHeader(12, "Sub", {}, {}, {}, { sheet.value = "episodes" }, {})
+                        }
                     }
-                    if (sheet.value) PlaybackSpeedSheet(speed.value, { speed.value = it; sheet.value = false }, { sheet.value = false })
+                    when (sheet.value) {
+                        "speed" -> PlaybackSpeedSheet(speed.value, { speed.value = it; sheet.value = null }, { sheet.value = null })
+                        "settings" -> PlayerPanel("Playback settings", onDismiss = { sheet.value = null }) {
+                            PlaybackSettingsRows(PlayerTitlePreferences(speed = speed.value), "English", {},
+                                { sheet.value = "speed" }, {}, {})
+                            PanelSection("Downloads")
+                            PlayerPanelRow("Episodes", "24 downloaded", icon = R.drawable.ic_player_episodes,
+                                onClick = { sheet.value = "episodes" })
+                            SleepTimerRow(timer)
+                        }
+                        "episodes" -> PlayerEpisodeSelector((1..24).toList(), 12, { sheet.value = null }) { sheet.value = null }
+                        else -> Unit
+                    }
                 }
             }
         }
@@ -159,7 +189,43 @@ class PlayerPanelTest {
             }
         }
         awaitEvent { progress.get() >= 2_000 }
+        rule.runOnIdle {
+            assertEquals("Evening Tide", native.findViewById<TextView>(R.id.player_title).text.toString())
+            assertEquals("EPISODE 12", native.findViewById<TextView>(R.id.player_episode).text.toString())
+            assertTrue(native.findViewById<View>(R.id.player_actions).isShown)
+        }
         screenshot("player-offline-controls.png")
+        val beforeScrub = rule.runOnIdle { requireNotNull(native.player).currentPosition }
+        val downTime = SystemClock.uptimeMillis()
+        fun scrub(action: Int) = rule.runOnIdle {
+            val timeline = native.findViewById<View>(androidx.media3.ui.R.id.exo_progress)
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, timeline.width * 0.89f, timeline.height / 2f, 0)
+            try {
+                assertTrue(timeline.dispatchTouchEvent(event))
+            } finally {
+                event.recycle()
+            }
+        }
+        scrub(MotionEvent.ACTION_DOWN)
+        rule.runOnIdle {
+            val preview = native.findViewById<TextView>(R.id.scrub_preview)
+            assertTrue(preview.isShown && preview.text.startsWith("Ending"))
+            assertFalse(native.findViewById<View>(R.id.player_metadata).isShown)
+        }
+        screenshot("player-scrubbing.png")
+        scrub(MotionEvent.ACTION_CANCEL)
+        rule.runOnIdle {
+            assertEquals(beforeScrub, requireNotNull(native.player).currentPosition)
+            assertTrue(native.findViewById<View>(R.id.player_metadata).isShown)
+            native.findViewById<View>(R.id.playback_options).performClick()
+        }
+        rule.onNodeWithText("Playback speed").assertIsDisplayed()
+        screenshot("player-offline-settings.png")
+        rule.onNodeWithContentDescription("Close Playback settings").performClick()
+        rule.onNodeWithContentDescription("Select episode 12").performClick()
+        rule.onNodeWithText("Episode 12").assertIsSelected()
+        screenshot("player-episodes.png")
+        rule.onNodeWithContentDescription("Close Episodes").performClick()
         rule.runOnIdle { native.findViewById<View>(R.id.playback_speed).performClick() }
         rule.onNodeWithText("1x").assertIsSelected()
         screenshot("player-speed.png")
@@ -185,7 +251,9 @@ class PlayerPanelTest {
         }
         awaitEvent { ends.get() > 0 }
         assertEquals(1, starts.get())
-        rule.runOnIdle { restart.intValue++ }
+        rule.onNodeWithText("Episode 13").assertIsDisplayed()
+        screenshot("player-end.png")
+        rule.onNodeWithText("Replay").performClick()
         awaitEvent { starts.get() == 2 }
         rule.runOnIdle {
             val player = requireNotNull(native.player)
@@ -254,10 +322,8 @@ class PlayerPanelTest {
         rule.setContent {
             MaterialTheme(colorScheme = lightColorScheme()) {
                 PlayerPanel("Playback settings", onDismiss = { closed = true }) {
-                    PlayerPanelRow("Subtitles", "English", onClick = {})
-                    PlayerPanelRow("Video quality", "720p", onClick = {})
-                    PlayerPanelRow("Playback speed", "1x", onClick = {})
-                    PlayerPanelRow("Sources", "AniLight", onClick = {})
+                    PlaybackSettingsRows(PlayerTitlePreferences(), "English", {}, {}, {}, {}, quality = "720p", onQuality = {})
+                    PlayerPanelRow("Sources", "AniLight", icon = R.drawable.ic_player_source, onClick = {})
                 }
             }
         }
@@ -315,6 +381,9 @@ class PlayerPanelTest {
                                 .build()
                         }
                         controllerShowTimeoutMs = 0
+                        setEpisodeInfo("Evening Tide", 12, "AniLight  ·  English")
+                        setSkipIntervals(listOf(SkipInterval("op", 24.0, 114.0), SkipInterval("ed", 1340.0, 1430.0)))
+                        setActiveSkip(SkipInterval("op", 24.0, 114.0))
                         setSpeedShortcut(1.25f, true)
                         onSubtitles = { subtitles = true }
                         showController()

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <gradient android:angle="270" android:startColor="#260A0709"
-        android:centerColor="#120A0709" android:endColor="#ED0A0709" android:centerY="0.45" />
+    <gradient android:angle="270" android:startColor="#00070610"
+        android:centerColor="#AB070610" android:endColor="#F807060E" android:centerY="0.48" />
 </shape>

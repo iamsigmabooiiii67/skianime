@@ -17,6 +17,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.skianime.app.R
 import com.skianime.app.isTelevision
 
 @Composable
@@ -36,7 +37,7 @@ internal fun PlayerEpisodeSelector(
             return@PlayerPanelFrame
         }
 
-        val listState = rememberLazyListState()
+        val listState = rememberLazyListState(initialFirstVisibleItemIndex = start)
         val initialFocus = remember { FocusRequester() }
         var focusPending by remember(current, numbers, start) { mutableStateOf(isTv) }
         LaunchedEffect(numbers, start) {
@@ -45,13 +46,14 @@ internal fun PlayerEpisodeSelector(
         LazyColumn(
             modifier = Modifier.weight(1f).focusGroup(),
             state = listState,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             itemsIndexed(numbers, key = { _, episode -> episode }) { index, episode ->
                 val requestFocus = focusPending && isTv && index == start
                 PlayerPanelRow(
                     label = "Episode $episode",
-                    detail = if (episode == current) "Currently playing" else null,
+                    detail = if (episode == current) "Now playing" else null,
+                    icon = if (episode == current) R.drawable.ic_player_audio else R.drawable.ic_player_play,
                     selected = episode == current,
                     onClick = { onSelect(episode) },
                     modifier = if (requestFocus) Modifier.focusRequester(initialFocus) else Modifier

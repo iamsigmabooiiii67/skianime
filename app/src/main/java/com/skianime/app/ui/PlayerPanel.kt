@@ -1,14 +1,12 @@
 package com.skianime.app.ui
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,19 +14,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,6 +32,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,32 +47,36 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.skianime.app.data.UiStyle
+import com.skianime.app.R
+import com.skianime.app.data.PlayerTitlePreferences
 import com.skianime.app.isTelevision
-import com.skianime.app.ui.theme.LocalUiStyle
 
-private val PlayerColors = darkColorScheme(
-    primary = Color(0xFFFF6E9C),
-    onPrimary = Color(0xFF300D1B),
-    surface = Color(0xFF171118),
-    onSurface = Color(0xFFFFF5F8),
-    onSurfaceVariant = Color(0xFFBEB0B9),
-    secondaryContainer = Color(0xFF39212E),
+internal val PlayerColors = darkColorScheme(
+    primary = Color(0xFFFF85A9),
+    onPrimary = Color(0xFF190B14),
+    surface = Color(0xFF110F19),
+    surfaceContainer = Color(0xFF211F2C),
+    onSurface = Color(0xFFFFFAFC),
+    onSurfaceVariant = Color(0xFFC0BCCA),
+    secondaryContainer = Color(0xFF442439),
     onSecondaryContainer = Color(0xFFFFD9E4),
-    outlineVariant = Color(0xFF3A2D36)
+    outlineVariant = Color(0xFF36313F)
 )
 
 @Composable
@@ -87,7 +88,7 @@ internal fun PlayerPanel(
     PlayerPanelFrame(title, onDismiss) {
         Column(
             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).focusGroup(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
             content = content
         )
     }
@@ -103,8 +104,8 @@ internal fun PlayerPanelFrame(
     val closeFocus = remember { FocusRequester() }
     val closeInteraction = remember { MutableInteractionSource() }
     val closeFocused by closeInteraction.collectIsFocusedAsState()
-    val isTv = LocalContext.current.isTelevision()
-    val glass = LocalUiStyle.current == UiStyle.GLASS
+    val context = LocalContext.current
+    val isTv = remember(context) { context.isTelevision() }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -112,56 +113,43 @@ internal fun PlayerPanelFrame(
         MaterialTheme(colorScheme = PlayerColors) {
             Box(Modifier.fillMaxSize()) {
                 Box(
-                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (glass) 0.28f else 0.4f))
+                    Modifier.fillMaxSize().background(Color(0x2607060E))
                         .focusProperties { canFocus = false }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = onDismiss
                         )
-                        .semantics { invisibleToUser() }
+                        .semantics { hideFromAccessibility() }
                 )
                 Surface(
-                    modifier = Modifier.align(Alignment.CenterEnd).safeDrawingPadding()
-                        .padding(12.dp).widthIn(max = 480.dp).fillMaxWidth().fillMaxHeight(),
-                    shape = RoundedCornerShape(24.dp),
-                    color = if (glass) MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
-                        else MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (glass) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                        else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    shadowElevation = 8.dp
+                    modifier = Modifier.align(Alignment.CenterEnd).widthIn(max = if (isTv) 392.dp else 368.dp).fillMaxSize(),
+                    shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
+                    color = PlayerColors.surface, contentColor = PlayerColors.onSurface
                 ) {
-                    Column(Modifier.padding(16.dp).focusGroup().semantics { paneTitle = title }) {
+                    Column(Modifier.safeDrawingPadding().padding(
+                        start = 16.dp, end = if (isTv) 32.dp else 16.dp,
+                        top = if (isTv) 24.dp else 10.dp, bottom = if (isTv) 20.dp else 8.dp
+                    ).focusGroup().semantics { paneTitle = title }) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().padding(start = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "PLAYER",
-                                    color = MaterialTheme.colorScheme.primary,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                                Text(
-                                    title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    modifier = Modifier.semantics { heading() }
-                                )
-                            }
+                            Icon(painterResource(R.drawable.ic_player_stripes), null, tint = Color.Unspecified)
+                            Spacer(Modifier.width(10.dp))
+                            Text(title, style = MaterialTheme.typography.titleLarge,
+                                letterSpacing = (-0.5).sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f).semantics { heading() })
                             IconButton(
                                 onClick = onDismiss,
                                 interactionSource = closeInteraction,
                                 modifier = Modifier.focusRequester(closeFocus)
-                                    .border(2.dp, if (closeFocused) PlayerColors.primary else Color.Transparent, CircleShape)
-                                    .background(Color.White.copy(alpha = 0.06f), CircleShape)
+                                    .border(2.dp, if (closeFocused) PlayerColors.primary else Color.Transparent, RoundedCornerShape(12.dp))
                             ) {
                                 Icon(Icons.Default.Close, contentDescription = "Close $title")
                             }
                         }
-                        Spacer(Modifier.height(16.dp))
+                        HorizontalDivider(Modifier.padding(horizontal = 10.dp, vertical = 10.dp))
                         content()
                     }
                 }
@@ -174,49 +162,117 @@ internal fun PlayerPanelFrame(
 }
 
 @Composable
+internal fun PlaybackSettingsRows(
+    preferences: PlayerTitlePreferences,
+    subtitle: String,
+    onSubtitles: () -> Unit,
+    onSpeed: () -> Unit,
+    onPictureSize: () -> Unit,
+    onAudioSync: () -> Unit,
+    quality: String = "Auto",
+    onQuality: (() -> Unit)? = null
+) {
+    PlayerPanelRow("Subtitles", subtitle, icon = R.drawable.ic_player_subtitles, onClick = onSubtitles)
+    if (onQuality != null) PlayerPanelRow("Video quality", quality, icon = R.drawable.ic_player_quality, onClick = onQuality)
+    PlayerPanelRow("Playback speed", speedLabel(preferences.speed), icon = R.drawable.ic_player_speed, onClick = onSpeed)
+    PlayerPanelRow("Picture size", PlayerResizeMode.from(preferences.resizeMode).label, icon = R.drawable.ic_player_resize, onClick = onPictureSize)
+    PlayerPanelRow("Audio sync", audioSyncLabel(preferences.audioOffsetMs), icon = R.drawable.ic_player_audio, onClick = onAudioSync)
+}
+
+@Composable
+internal fun PictureSizeSheet(mode: Int, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
+    PlayerPanel("Picture size", onDismiss) {
+        PlayerResizeMode.entries.forEach { choice ->
+            val detail = when (choice) {
+                PlayerResizeMode.FIT -> "Show the whole frame"
+                PlayerResizeMode.FILL -> "Crop the edges to fill the screen"
+                PlayerResizeMode.STRETCH -> "Match the screen proportions"
+                PlayerResizeMode.ZOOM -> "Enlarge the cropped picture by 20%"
+            }
+            PlayerPanelRow(choice.label, detail, selected = choice.value == mode,
+                onClick = { onSelect(choice.value) }, icon = R.drawable.ic_player_resize)
+        }
+    }
+}
+
+@Composable
+internal fun AudioSyncSheet(offset: Int, onDismiss: () -> Unit, onAdjust: (Int?) -> Unit) {
+    PlayerPanel("Audio sync", onDismiss) {
+        Text("Adjust in 50 ms steps. Positive values delay sound.",
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+            style = MaterialTheme.typography.bodyMedium, color = PlayerColors.onSurfaceVariant)
+        PlayerAdjustment(audioSyncLabel(offset), "Earlier", "Later", { onAdjust(-50) }, { onAdjust(50) })
+        PlayerPanelRow("Reset timing", icon = R.drawable.ic_player_replay, onClick = { onAdjust(null) })
+    }
+}
+
+@Composable
+internal fun PlayerAdjustment(value: String, less: String, more: String, onLess: () -> Unit, onMore: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        PlayerAction(less, onLess)
+        Text(value, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center, color = PlayerColors.primary)
+        PlayerAction(more, onMore)
+    }
+}
+
+@Composable
+internal fun PanelSection(title: String) {
+    Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = PlayerColors.primary,
+        letterSpacing = 1.4.sp, modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 4.dp).semantics { heading() })
+}
+
+@Composable
 internal fun PlayerPanelRow(
     label: String,
     detail: String? = null,
     selected: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    @DrawableRes icon: Int? = null,
+    tile: Boolean = false,
     trailing: @Composable () -> Unit = {
-        if (selected) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+        if (selected && !tile) Icon(Icons.Default.Check, contentDescription = null,
+            tint = PlayerColors.primary, modifier = Modifier.size(20.dp))
     }
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val pressed by interaction.collectIsPressedAsState()
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
-    val scale by animateFloatAsState(if (pressed) 0.98f else 1f, tween(100), label = "player-row-press")
+    val inlineValue = !detail.isNullOrBlank() && detail.length <= 16
     LaunchedEffect(focused) {
         if (focused) bringIntoViewRequester.bringIntoView()
     }
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected || focused) MaterialTheme.colorScheme.secondaryContainer
-            else Color.White.copy(alpha = 0.035f),
-        border = BorderStroke(
-            if (focused) 2.dp else 1.dp,
-            if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
+        shape = RoundedCornerShape(13.dp),
+        color = when {
+            selected && tile -> PlayerColors.primary
+            selected -> PlayerColors.secondaryContainer
+            focused || tile -> PlayerColors.surfaceContainer
+            else -> Color.Transparent
+        },
+        contentColor = if (selected && tile) PlayerColors.onPrimary else PlayerColors.onSurface,
+        border = if (focused) BorderStroke(2.dp, if (selected) Color.White else PlayerColors.primary) else null,
         modifier = modifier.fillMaxWidth().bringIntoViewRequester(bringIntoViewRequester)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
             .semantics {
                 this.selected = selected
                 role = Role.Button
             }
     ) {
         Row(
-            modifier = Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.heightIn(min = if (tile) 54.dp else 50.dp).padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (icon != null) Icon(painterResource(icon), null, Modifier.size(21.dp),
+                tint = if (focused || selected) PlayerColors.primary else PlayerColors.onSurfaceVariant)
             Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.bodyLarge)
-                if (!detail.isNullOrBlank()) {
+                Text(label, style = if (tile) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (tile || selected) FontWeight.Bold else FontWeight.Medium,
+                    modifier = Modifier.fillMaxWidth(), textAlign = if (tile) TextAlign.Center else TextAlign.Start)
+                if (!detail.isNullOrBlank() && !inlineValue) {
                     Text(
                         detail,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -226,6 +282,10 @@ internal fun PlayerPanelRow(
                     )
                 }
             }
+            if (inlineValue) Text(detail.orEmpty(), style = MaterialTheme.typography.labelLarge,
+                color = if (selected || detail == "On") PlayerColors.primary else PlayerColors.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(max = 124.dp))
             trailing()
         }
     }

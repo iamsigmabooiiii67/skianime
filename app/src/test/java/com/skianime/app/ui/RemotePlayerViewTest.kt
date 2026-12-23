@@ -212,9 +212,23 @@ class RemotePlayerViewTest {
         assertEquals(androidx.media3.ui.R.id.exo_progress, view.findFocus()?.id)
         view.setSpeedShortcut(1f, false)
         view.setActiveSkip(SkipInterval("ed", 45.0, 65.0))
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(R.id.skip_segment, view.findFocus()?.id)
         press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(androidx.media3.ui.R.id.exo_progress, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(R.id.playback_options, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
         assertEquals(R.id.playback_subtitles, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(androidx.media3.ui.R.id.exo_ffwd, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(androidx.media3.ui.R.id.exo_rew, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(androidx.media3.ui.R.id.exo_play_pause, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(androidx.media3.ui.R.id.exo_rew, view.findFocus()?.id)
+        assertEquals(50_000L, position)
     }
 
     @Test
@@ -229,6 +243,7 @@ class RemotePlayerViewTest {
     @Config(qualifiers = "land-hdpi")
     fun controlsStayInsideAShortLandscapeScreen() {
         view.setSpeedShortcut(1.25f, true)
+        view.setEpisodeInfo("Evening Tide: A Very Long Episode Name That Should Stay on One Line", 1234, "Offline · English")
         view.showController()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
         view.measure(
@@ -242,16 +257,32 @@ class RemotePlayerViewTest {
             View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY)
         )
         view.layout(0, 0, 960, 480)
-        val options = view.findViewById<View>(R.id.playback_options)
+        val actions = listOf(androidx.media3.ui.R.id.exo_play_pause, androidx.media3.ui.R.id.exo_rew,
+            androidx.media3.ui.R.id.exo_ffwd, R.id.playback_speed, R.id.playback_subtitles, R.id.playback_options)
         val location = IntArray(2)
-        options.getLocationOnScreen(location)
-        assertTrue(location[0] >= 0 && location[0] + options.width <= view.width)
+        val origin = IntArray(2)
+        view.getLocationOnScreen(origin)
         val targetSize = (48 * view.resources.displayMetrics.density).roundToInt()
-        assertTrue(
-            "Settings height=${options.height}, measured=${options.measuredHeight}, " +
-                "layout=${options.layoutParams.height}, required=$targetSize",
-            options.height >= targetSize
-        )
+        var end = origin[0]
+        val timeline = view.findViewById<View>(androidx.media3.ui.R.id.exo_progress)
+        timeline.getLocationOnScreen(location)
+        val timelineTop = location[1]
+        assertTrue(timeline.height >= targetSize)
+        for (id in actions) {
+            val button = view.findViewById<View>(id)
+            button.getLocationOnScreen(location)
+            val name = view.resources.getResourceEntryName(id)
+            assertTrue("$name clipped or overlapping", location[0] >= end && location[0] + button.width <= origin[0] + view.width)
+            assertTrue("$name is above the transport strip", location[1] >= timelineTop + timeline.height)
+            assertTrue("$name extends off screen", location[1] + button.height <= origin[1] + view.height)
+            assertTrue("$name is smaller than 48dp", button.width >= targetSize && button.height >= targetSize)
+            end = location[0] + button.width
+        }
+        val skip = view.findViewById<View>(R.id.skip_segment)
+        skip.getLocationOnScreen(location)
+        assertTrue(location[1] + skip.height <= timelineTop)
+        assertTrue(skip.width >= targetSize && skip.height >= targetSize)
+        assertEquals(1, view.findViewById<android.widget.TextView>(R.id.player_title).lineCount)
     }
 
     private fun press(key: Int) {

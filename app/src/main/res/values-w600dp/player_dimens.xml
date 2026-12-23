@@ -1,0 +1,8 @@
+<resources>
+    <dimen name="player_gutter">28dp</dimen>
+    <dimen name="player_edge">16dp</dimen>
+    <dimen name="player_fade">104dp</dimen>
+    <dimen name="player_title_size">27sp</dimen>
+    <dimen name="player_play_size">52dp</dimen>
+    <dimen name="player_action_gap">10dp</dimen>
+</resources>

@@ -2,16 +2,20 @@ package com.skianime.app.ui
 
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -24,16 +28,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.skianime.app.AppContainer
+import com.skianime.app.R
 import com.skianime.app.ui.theme.LocalDeviceProfile
 import kotlinx.coroutines.delay
 
@@ -52,7 +61,7 @@ internal fun PlaybackSpeedSheet(
     PlayerPanelFrame("Playback speed", onDismiss, focusClose = false) {
         val scroll = androidx.compose.foundation.rememberScrollState()
         Column(Modifier.weight(1f).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(description, color = PlayerColors.onSurfaceVariant, modifier = Modifier.padding(start = 10.dp, bottom = 5.dp),
                 style = MaterialTheme.typography.bodySmall)
             choices.forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -61,6 +70,7 @@ internal fun PlaybackSpeedSheet(
                         PlayerPanelRow(
                             label = speedLabel(speed),
                             selected = active,
+                            tile = true,
                             onClick = { onSelect(speed) },
                             modifier = Modifier.weight(1f).then(if (active) Modifier.focusRequester(focus) else Modifier)
                         )
@@ -75,16 +85,16 @@ internal fun PlaybackSpeedSheet(
 @Composable
 internal fun AutoplayRows(container: AppContainer, autoplay: Boolean, stop: Boolean, countdown: Int) {
     val enabled = autoplay && !stop
-    PlayerPanelRow("Autoplay next episode", if (enabled) "On" else "Off", selected = enabled, onClick = {
+    PlayerPanelRow("Autoplay next episode", if (enabled) "On" else "Off", icon = R.drawable.ic_player_next, selected = enabled, onClick = {
         if (!enabled) container.settings.setStopAtEpisodeEnd(false)
         container.settings.setAutoplayNextEpisode(!enabled)
     })
-    PlayerPanelRow("Stop at episode end", if (stop) "On" else "Off", selected = stop, onClick = {
+    PlayerPanelRow("Stop at episode end", if (stop) "On" else "Off", icon = R.drawable.ic_player_pause, selected = stop, onClick = {
         container.settings.setStopAtEpisodeEnd(!stop)
     })
     if (enabled) {
         val choices = listOf(3, 5, 10, 15, 30)
-        PlayerPanelRow("Autoplay countdown", "${countdown}s", onClick = {
+        PlayerPanelRow("Autoplay countdown", "${countdown}s", icon = R.drawable.ic_player_timer, onClick = {
             container.settings.setAutoplayCountdownSeconds(choices[(choices.indexOf(countdown) + 1) % choices.size])
         })
     }
@@ -99,7 +109,30 @@ internal fun SleepTimerRow(timer: PlaybackSleepTimer) {
             remaining = timer.remainingLabel()
         }
     }
-    PlayerPanelRow("Sleep timer", remaining, onClick = timer::cycle)
+    PlayerPanelRow("Sleep timer", remaining, icon = R.drawable.ic_player_timer, onClick = timer::cycle)
+}
+
+@Composable
+internal fun BoxScope.GestureCue(message: String, direction: Int, fast: Boolean) {
+    val side = when {
+        fast || direction > 0 -> Alignment.CenterEnd
+        direction < 0 -> Alignment.CenterStart
+        else -> Alignment.Center
+    }
+    Surface(
+        modifier = Modifier.align(side).displayCutoutPadding().padding(horizontal = dimensionResource(R.dimen.player_gutter)),
+        color = Color(0xEA110F19), contentColor = PlayerColors.onSurface, shape = RoundedCornerShape(15.dp),
+        border = BorderStroke(1.dp, Color(0x38FFFFFF))
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            if (direction != 0 || fast) {
+                Icon(painterResource(if (fast) R.drawable.ic_player_speed else R.drawable.ic_player_skip), null,
+                    Modifier.size(20.dp).scale(if (direction < 0) -1f else 1f, 1f), tint = PlayerColors.primary)
+            }
+            Text(message, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+    }
 }
 
 @Composable
@@ -113,13 +146,13 @@ internal fun BoxScope.PlaybackStatus(phase: PlaybackPhase, controlsVisible: Bool
     }
     if (!visible) return
     Surface(
-        modifier = Modifier.align(Alignment.Center).padding(bottom = if (controlsVisible) 120.dp else 0.dp)
+        modifier = Modifier.align(Alignment.Center).padding(bottom = if (controlsVisible) 88.dp else 0.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = RoundedCornerShape(32.dp), color = Color(0xE6191118), contentColor = Color.White
+        shape = RoundedCornerShape(15.dp), color = Color(0xEA110F19), contentColor = PlayerColors.onSurface
     ) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CircularProgressIndicator(Modifier.size(18.dp), color = Color(0xFFFF84AD), strokeWidth = 2.dp)
+            CircularProgressIndicator(Modifier.size(18.dp), color = PlayerColors.primary, strokeWidth = 2.dp)
             Text(phase.label, style = MaterialTheme.typography.labelLarge)
         }
     }
@@ -131,13 +164,14 @@ internal fun BoxScope.PlaybackStats(
     player: ExoPlayer,
     items: PlaybackItemEvents,
     phase: PlaybackPhase,
+    positionChange: Int,
     controlsVisible: Boolean,
     reducedQuality: Boolean,
     route: String
 ) {
     val device = LocalDeviceProfile.current
     var now by remember(player) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(player, phase) {
+    LaunchedEffect(player, phase, positionChange) {
         now = SystemClock.elapsedRealtime()
         while (phase != PlaybackPhase.PAUSED && !items.terminal) {
             delay(1_000)
@@ -150,17 +184,24 @@ internal fun BoxScope.PlaybackStats(
     val bitrate = format?.bitrate?.takeIf { it > 0 }?.let { " · ${it / 1000} kb/s" }.orEmpty()
     val firstFrame = health.firstFrameMs?.let { "$it ms" } ?: "pending"
     val ahead = player.totalBufferedDuration.coerceAtLeast(0) / 1000
-    val style = MaterialTheme.typography.bodySmall
+    val style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+    val edge = dimensionResource(R.dimen.player_edge)
     Surface(
-        modifier = Modifier.align(Alignment.TopStart).padding(start = 18.dp, top = if (controlsVisible) 82.dp else 16.dp),
-        shape = RoundedCornerShape(12.dp), color = Color(0xDD100D12), contentColor = Color.White
+        modifier = Modifier.align(Alignment.TopStart).displayCutoutPadding().statusBarsPadding()
+            .padding(start = dimensionResource(R.dimen.player_gutter), top = if (controlsVisible) edge + 54.dp else edge),
+        shape = RoundedCornerShape(14.dp), color = Color(0xE6110F19), contentColor = PlayerColors.onSurfaceVariant,
+        border = BorderStroke(1.dp, Color(0x30FFFFFF))
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text("${phase.label} · $route · ${device.label}", color = Color(0xFFFF9EBE), style = MaterialTheme.typography.labelLarge)
-            Text("$resolution$bitrate · ${speedLabel(player.playbackParameters.speed)}", style = style)
-            Text("First frame $firstFrame · ${seekPositionLabel(player.currentPosition)} · ${ahead}s ahead", style = style)
-            Text("${health.rebuffers} rebuffers (${health.bufferTimeMs(now)} ms) · ${health.droppedFrames} dropped frames", style = style)
-            if (reducedQuality) Text("Auto quality reduced after buffering", style = style)
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(painterResource(R.drawable.ic_player_stats), null, Modifier.size(18.dp), tint = PlayerColors.primary)
+                Text("${phase.label}  ·  $route  ·  ${device.label}", color = PlayerColors.onSurface,
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
+            Text("$resolution$bitrate  ·  ${speedLabel(player.playbackParameters.speed)}  ·  ${seekPositionLabel(player.currentPosition)}", style = style)
+            Text("First frame $firstFrame  ·  ${ahead}s ahead", style = style)
+            Text("Rebuffers ${health.rebuffers} (${health.bufferTimeMs(now)} ms)  ·  Dropped ${health.droppedFrames}", style = style)
+            if (reducedQuality) Text("Auto quality reduced after buffering", color = PlayerColors.primary, style = style)
         }
     }
 }

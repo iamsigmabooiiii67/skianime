@@ -5,6 +5,8 @@
     <string name="skip_opening">Skip opening</string>
     <string name="skip_ending">Skip ending</string>
     <string name="playback_options">Playback settings</string>
+    <string name="playback_options_short">Settings</string>
+    <string name="playback_episode">EPISODE %1$d</string>
     <string name="playback_subtitles">Subtitles</string>
     <string name="playback_speed">Playback speed, %1$s</string>
 </resources>
