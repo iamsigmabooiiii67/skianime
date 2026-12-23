@@ -9,4 +9,12 @@
     <string name="playback_episode">EPISODE %1$d</string>
     <string name="playback_subtitles">Subtitles</string>
     <string name="playback_speed">Playback speed, %1$s</string>
+    <string name="player_brand" translatable="false">ski<font color="#FF85A9">anime</font></string>
+    <string name="player_back">Back</string>
+    <string name="player_previous">Previous episode</string>
+    <string name="player_next">Next episode</string>
+    <string name="player_episodes">Episodes</string>
+    <string name="player_audio">Audio: %1$s</string>
+    <string name="player_remote_hint">↑ Episodes\u2003↓ Controls</string>
+    <string name="player_remote_skip_hint">↑ Skip\u2003↓ Controls</string>
 </resources>

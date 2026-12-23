@@ -6,6 +6,12 @@
     android:layout_height="match_parent"
     android:layoutDirection="ltr">
 
+    <ViewStub
+        android:id="@+id/tv_header_stub"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout="@layout/playback_tv_header" />
+
     <LinearLayout
         android:id="@+id/player_console"
         android:layout_width="match_parent"
@@ -83,8 +89,8 @@
                     android:drawablePadding="10dp"
                     android:maxWidth="188dp"
                     android:nextFocusDown="@id/exo_progress"
-                    android:paddingLeft="17dp"
-                    android:paddingRight="14dp"
+                    android:paddingStart="17dp"
+                    android:paddingEnd="14dp"
                     android:text="@string/skip_opening"
                     android:textColor="@color/player_ink"
                     android:visibility="gone" />
@@ -142,6 +148,7 @@
                 android:layout_width="@dimen/player_play_size"
                 android:layout_height="@dimen/player_play_size"
                 android:background="@drawable/player_play_background"
+                android:contentDescription="@string/exo_controls_play_description"
                 android:nextFocusRight="@id/exo_rew"
                 android:padding="10dp"
                 android:tint="@color/player_ink" />
@@ -154,6 +161,7 @@
                     android:id="@id/exo_rew"
                     style="@style/PlayerControl"
                     android:src="@drawable/ic_player_rewind"
+                    android:contentDescription="@string/exo_controls_rewind_description"
                     android:nextFocusLeft="@id/exo_play_pause"
                     android:nextFocusRight="@id/exo_ffwd" />
                 <TextView android:id="@+id/seek_back_amount" style="@style/SeekAmount" />
@@ -167,12 +175,21 @@
                     android:id="@id/exo_ffwd"
                     style="@style/PlayerControl"
                     android:src="@drawable/ic_player_forward"
+                    android:contentDescription="@string/exo_controls_fastforward_description"
                     android:nextFocusLeft="@id/exo_rew"
                     android:nextFocusRight="@id/playback_speed" />
                 <TextView android:id="@+id/seek_forward_amount" style="@style/SeekAmount" />
             </FrameLayout>
 
-            <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+            <TextView
+                android:id="@+id/player_remote_hint"
+                style="@style/PlayerTime"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:importantForAccessibility="no"
+                android:textColor="@color/player_text_muted"
+                android:visibility="invisible" />
 
             <Button
                 android:id="@+id/playback_speed"

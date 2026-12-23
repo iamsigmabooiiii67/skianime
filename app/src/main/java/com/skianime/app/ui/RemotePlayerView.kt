@@ -1,9 +1,11 @@
 package com.skianime.app.ui
 
 import android.content.Context
+import android.graphics.Rect
 import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewStub
 import android.widget.Button
 import android.widget.TextView
 import androidx.annotation.OptIn
@@ -14,6 +16,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.R as MediaIds
 import com.skianime.app.R
 import com.skianime.app.data.SkipInterval
 import com.skianime.app.isTelevision
@@ -28,16 +31,20 @@ internal class RemotePlayerView @JvmOverloads constructor(
     var onSpeed: () -> Unit = {}
     var onSeek: (Int) -> Unit = {}
     var onSkipSegment: () -> Boolean = { false }
-    var onNextEpisode: () -> Boolean = { false }
-    var onPreviousEpisode: () -> Boolean = { false }
     private val isTv = context.isTelevision()
+    private val header = if (isTv) findViewById<ViewStub>(R.id.tv_header_stub).inflate() else null
+    private val hint = findViewById<TextView>(R.id.player_remote_hint)
+    private var navigation: PlayerNavigation? = null
     private val handledKeys = mutableSetOf<Int>()
     private var controlsLocked = false
     private var restoreFocus = R.id.playback_options
+    private var lastAction = R.id.playback_options
+    private var lastHeader = R.id.tv_episodes
+    private var lastSeekTime = 0L
     private val speedButton = findViewById<Button>(R.id.playback_speed)
     private val console = findViewById<View>(R.id.player_console)
     private var shortcutWidth = -1
-    private val timeBar = findViewById<SkipTimeBar>(androidx.media3.ui.R.id.exo_progress)
+    private val timeBar = findViewById<SkipTimeBar>(MediaIds.id.exo_progress)
     private val skipButton = findViewById<Button>(R.id.skip_segment)
     private val episodeLabel = findViewById<TextView>(R.id.player_episode)
     private val titleLabel = findViewById<TextView>(R.id.player_title)
@@ -50,8 +57,22 @@ internal class RemotePlayerView @JvmOverloads constructor(
     init {
         isFocusable = true
         isFocusableInTouchMode = true
-        setControllerAnimationEnabled(true)
-        findViewById<View>(R.id.playback_options)?.setOnClickListener { onOptions() }
+        setControllerAnimationEnabled(!isTv)
+        header?.apply {
+            visibility = View.GONE
+            findViewById<View>(R.id.tv_back).setOnClickListener { navigation?.onBack?.invoke() }
+            findViewById<View>(R.id.tv_previous).setOnClickListener { navigation?.onPrevious?.invoke() }
+            findViewById<View>(R.id.tv_next).setOnClickListener { navigation?.onNext?.invoke() }
+            findViewById<View>(R.id.tv_audio).setOnClickListener { navigation?.onAudio?.invoke() }
+            findViewById<View>(R.id.tv_episodes).setOnClickListener {
+                restoreFocus = it.id
+                navigation?.onEpisodes?.invoke()
+            }
+        }
+        findViewById<View>(R.id.playback_options)?.setOnClickListener {
+            restoreFocus = it.id
+            onOptions()
+        }
         findViewById<View>(R.id.playback_subtitles)?.setOnClickListener {
             restoreFocus = it.id
             onSubtitles()
@@ -78,11 +99,51 @@ internal class RemotePlayerView @JvmOverloads constructor(
         setSeekSeconds((SEEK_INCREMENT_MS / 1000).toInt())
     }
 
+    // The D-pad must be able to cross between the header and transport without leaving this view tree.
+    fun setNavigation(actions: PlayerNavigation) {
+        val row = header ?: return
+        val previous = navigation
+        navigation = actions
+        if (!controlsLocked) row.visibility = View.VISIBLE
+        if (previous == null || previous.audio != actions.audio) {
+            val audio = row.findViewById<Button>(R.id.tv_audio)
+            audio.text = actions.audio
+            audio.visibility = if (actions.audio == null) View.GONE else View.VISIBLE
+            audio.contentDescription = context.getString(R.string.player_audio, actions.audio.orEmpty())
+        }
+        enableHeaderAction(R.id.tv_previous, actions.onPrevious != null)
+        enableHeaderAction(R.id.tv_next, actions.onNext != null)
+        enableHeaderAction(R.id.tv_audio, actions.onAudio != null && actions.audio != null)
+        if (previous == null) updateHint()
+    }
+
+    private fun enableHeaderAction(id: Int, enabled: Boolean) {
+        val button = findViewById<View>(id)
+        if (button.isEnabled == enabled) return
+        if (!enabled && button.hasFocus()) focusControl(R.id.tv_episodes)
+        button.isEnabled = enabled
+        button.isFocusable = enabled
+        button.alpha = if (enabled) 1f else 0.48f
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        updateHint()
+    }
+
+    private fun updateHint() {
+        if (!isTv || navigation == null) return
+        val show = isFocused && shortcutWidth >= 740 * resources.displayMetrics.density * resources.configuration.fontScale
+        hint.visibility = if (show) View.VISIBLE else View.INVISIBLE
+        if (show) hint.setText(if (skipType == null) R.string.player_remote_hint else R.string.player_remote_skip_hint)
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val available = MeasureSpec.getSize(widthMeasureSpec) - console.paddingLeft - console.paddingRight
         if (available != shortcutWidth) {
             shortcutWidth = available
             fitShortcuts(available)
+            updateHint()
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
@@ -109,6 +170,13 @@ internal class RemotePlayerView @JvmOverloads constructor(
         }
         label(R.id.playback_options, R.string.playback_options_short)
         label(R.id.playback_subtitles, R.string.playback_subtitles)
+        if (header != null) {
+            val episodes = header.findViewById<Button>(R.id.tv_episodes)
+            val compact = width < 420 * resources.configuration.fontScale
+            episodes.text = if (compact) "" else context.getString(R.string.player_episodes)
+            episodes.compoundDrawablePadding = if (compact) 0 else gap
+            header.findViewById<View>(R.id.tv_brand).visibility = if (compact) View.INVISIBLE else View.VISIBLE
+        }
         val gauge = width >= 420
         speedButton?.setCompoundDrawablesRelativeWithIntrinsicBounds(if (gauge) R.drawable.ic_player_speed else 0, 0, 0, 0)
         speedButton?.compoundDrawablePadding = if (gauge) gap else 0
@@ -147,22 +215,26 @@ internal class RemotePlayerView @JvmOverloads constructor(
 
     fun setControlsLocked(locked: Boolean) {
         if (controlsLocked == locked) return
-        val wasLocked = controlsLocked
         controlsLocked = locked
         console.visibility = if (locked) View.INVISIBLE else View.VISIBLE
+        if (navigation != null) header?.visibility = console.visibility
         controllerShowTimeoutMs = if (locked) 0 else 4000
-        handledKeys.clear()
         if (locked) {
+            handledKeys.clear()
             showController()
-        } else if (wasLocked && isTv && useController) {
-            focusControl(if (isFocusableControl(restoreFocus)) restoreFocus else R.id.playback_options)
+        } else if (isTv && useController) {
+            focusControl(if (isFocusableControl(restoreFocus)) restoreFocus else bottomControlId() ?: id)
             restoreFocus = R.id.playback_options
         }
     }
 
+    fun restoreRemoteInput() {
+        if (isTv && useController && !controlsLocked && !hasFocus()) requestFocus()
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (isTv) {
+        if (isTv && useController && !controlsLocked) {
             showController()
             descendantFocusability = FOCUS_BEFORE_DESCENDANTS
             requestFocus()
@@ -178,10 +250,11 @@ internal class RemotePlayerView @JvmOverloads constructor(
         if (skipType == interval?.type) return
         skipType = interval?.type
         if (interval == null && button.hasFocus()) {
-            findViewById<View>(androidx.media3.ui.R.id.exo_play_pause)?.requestFocus()
+            focusControl(if (isFocusableControl(MediaIds.id.exo_progress)) MediaIds.id.exo_progress else MediaIds.id.exo_play_pause)
         }
         button.visibility = if (interval == null) View.GONE else View.VISIBLE
         button.setText(if (interval?.type == "op") R.string.skip_opening else R.string.skip_ending)
+        updateHint()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -195,22 +268,23 @@ internal class RemotePlayerView @JvmOverloads constructor(
 
     private fun handleRemoteKey(event: KeyEvent): Boolean {
         val current = player ?: return false
-        if (controlsLocked) return false
-        val progressFocused = findFocus()?.id == androidx.media3.ui.R.id.exo_progress
-        val directControl = isFocused || progressFocused || findFocus()?.isShown != true
+        if (controlsLocked || !useController) return false
+        if (event.repeatCount == 0) handledKeys.remove(event.keyCode)
+        val focus = findFocus()?.takeIf { it.isShown }
+        val directControl = focus == null || focus === this || focus === timeBar
         return when (event.keyCode) {
-            KeyEvent.KEYCODE_MEDIA_REWIND -> seek(current, -1)
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seek(current, 1)
-            KeyEvent.KEYCODE_DPAD_LEFT -> if (directControl) seek(current, -1) else {
+            KeyEvent.KEYCODE_MEDIA_REWIND -> seek(current, -1, event)
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seek(current, 1, event)
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (directControl) seek(current, -1, event) else {
                 focusHorizontally(right = false)
             }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> if (directControl) seek(current, 1) else {
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (directControl) seek(current, 1, event) else {
                 focusHorizontally(right = true)
             }
             KeyEvent.KEYCODE_DPAD_UP -> focusVertically(down = false)
             KeyEvent.KEYCODE_DPAD_DOWN -> focusVertically(down = true)
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (event.repeatCount == 0) {
-                onPreviousEpisode() || seek(current, -1)
+                runEpisodeAction(navigation?.onPrevious) || seek(current, -1, event)
             } else {
                 true
             }
@@ -220,23 +294,25 @@ internal class RemotePlayerView @JvmOverloads constructor(
 
     private fun handlePlaybackKey(event: KeyEvent, current: Player, directControl: Boolean): Boolean =
         when (event.keyCode) {
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
                 activateControl(event, current, directControl)
             }
-            KeyEvent.KEYCODE_MENU -> {
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_CAPTIONS -> {
+                val button = if (event.keyCode == KeyEvent.KEYCODE_MENU) R.id.playback_options else R.id.playback_subtitles
                 showController()
-                if (event.repeatCount == 0) onOptions()
-                true
+                event.repeatCount != 0 || (isFocusableControl(button) && findViewById<View>(button).performClick())
             }
-            KeyEvent.KEYCODE_MEDIA_NEXT -> if (event.repeatCount == 0) {
-                onSkipSegment() || onNextEpisode()
-            } else {
-                true
+            KeyEvent.KEYCODE_MEDIA_NEXT -> event.repeatCount != 0 || onSkipSegment() || runEpisodeAction(navigation?.onNext)
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> {
+                event.repeatCount != 0 || runEpisodeAction(navigation?.onNext)
+            }
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> {
+                event.repeatCount != 0 || runEpisodeAction(navigation?.onPrevious)
             }
             KeyEvent.KEYCODE_BUTTON_R1 -> if (event.repeatCount == 0) onSkipSegment() else true
-            KeyEvent.KEYCODE_BACK -> {
-                val visible = isControllerVisible()
-                if (visible) {
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B -> {
+                val visible = isControllerVisible() || event.keyCode in handledKeys
+                if (visible && event.repeatCount == 0) {
                     hideController()
                     requestFocus()
                 }
@@ -245,14 +321,21 @@ internal class RemotePlayerView @JvmOverloads constructor(
             else -> false
         }
 
+    private fun runEpisodeAction(action: (() -> Unit)?): Boolean {
+        if (action == null) return false
+        action()
+        return true
+    }
+
     private fun focusHorizontally(right: Boolean): Boolean {
         val focused = findFocus()?.id ?: return false
-        var index = bottomRow.indexOf(focused)
-        if (index < 0) return false
+        val row = if (focused in topRow) topRow else bottomRow
+        var index = row.indexOf(focused)
+        if (index < 0) return focused == R.id.skip_segment
         while (true) {
             index += if (right) 1 else -1
-            if (index !in bottomRow.indices) return true
-            if (isFocusableControl(bottomRow[index])) return focusControl(bottomRow[index])
+            if (index !in row.indices) return true
+            if (isFocusableControl(row[index])) return focusControl(row[index])
         }
     }
 
@@ -270,50 +353,54 @@ internal class RemotePlayerView @JvmOverloads constructor(
     }
 
     private fun focusVertically(down: Boolean): Boolean {
-        val focused = findFocus()?.id
-        val target = when (focused) {
-            id, null -> if (down) androidx.media3.ui.R.id.exo_progress else androidx.media3.ui.R.id.exo_play_pause
-            androidx.media3.ui.R.id.exo_progress -> when {
-                down -> bottomControlId() ?: return false
-                isFocusableControl(R.id.skip_segment) -> R.id.skip_segment
-                else -> return false
-            }
-            R.id.skip_segment -> if (down) androidx.media3.ui.R.id.exo_progress else return false
-            else -> if (!down) androidx.media3.ui.R.id.exo_progress else return false
+        val focused = findFocus()?.takeIf { it.isShown }?.id ?: id
+        val fromHeader = focused in topRow
+        val fromAction = focused in bottomRow
+        if (fromHeader) lastHeader = focused
+        if (fromAction) lastAction = focused
+        val target = when {
+            down && fromAction || !down && fromHeader -> focused
+            down && focused == id && isFocusableControl(MediaIds.id.exo_play_pause) -> MediaIds.id.exo_play_pause
+            down && fromHeader && isFocusableControl(R.id.skip_segment) -> R.id.skip_segment
+            down && focused != MediaIds.id.exo_progress && isFocusableControl(MediaIds.id.exo_progress) -> MediaIds.id.exo_progress
+            down -> bottomControlId() ?: return true
+            fromAction && isFocusableControl(MediaIds.id.exo_progress) -> MediaIds.id.exo_progress
+            focused != R.id.skip_segment && isFocusableControl(R.id.skip_segment) -> R.id.skip_segment
+            isFocusableControl(lastHeader) -> lastHeader
+            isFocusableControl(R.id.tv_episodes) -> R.id.tv_episodes
+            else -> MediaIds.id.exo_play_pause
         }
         return focusControl(target)
     }
 
     private fun bottomControlId(): Int? = sequenceOf(
+        lastAction,
         R.id.playback_options,
         R.id.playback_speed,
         R.id.playback_subtitles,
-        androidx.media3.ui.R.id.exo_play_pause
+        MediaIds.id.exo_play_pause
     ).firstOrNull { isFocusableControl(it) }
 
     private fun isFocusableControl(id: Int): Boolean {
+        if (id in topRow && header?.visibility != View.VISIBLE) return false
         val view = findViewById<View>(id)
-        return view?.visibility == View.VISIBLE && view.isEnabled
+        return view?.visibility == View.VISIBLE && view.isEnabled && view.isFocusable
     }
 
     private fun isControllerVisible(): Boolean = isControllerFullyVisible ||
-        findViewById<View>(androidx.media3.ui.R.id.exo_controls_background)?.isShown == true
+        findViewById<View>(MediaIds.id.exo_controls_background)?.isShown == true
 
     private fun focusControl(id: Int): Boolean {
         showController()
-        val target = findViewById<View>(id)
-        if (target?.visibility == View.VISIBLE && target.isEnabled) {
-            if (target.requestFocus()) return true
-        } else {
-            requestFocus()
-            return true
-        }
-        requestFocus()
+        if (!isFocusableControl(id) || !findViewById<View>(id).requestFocus()) requestFocus()
         return true
     }
 
-    private fun seek(current: Player, direction: Int): Boolean {
+    private fun seek(current: Player, direction: Int, event: KeyEvent): Boolean {
         if (!current.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) return false
+        // Remotes can auto-repeat faster than an older TV can decode the next keyframe.
+        if (event.repeatCount > 0 && event.eventTime - lastSeekTime < 240L) return true
+        lastSeekTime = event.eventTime
         val configuredIncrement = if (direction < 0) current.seekBackIncrement else current.seekForwardIncrement
         val increment = configuredIncrement.takeIf { it > 0 } ?: SEEK_INCREMENT_MS
         val target = (current.currentPosition + direction * increment).coerceAtLeast(0)
@@ -327,8 +414,9 @@ internal class RemotePlayerView @JvmOverloads constructor(
 
     companion object {
         const val SEEK_INCREMENT_MS = 10_000L
+        private val topRow = intArrayOf(R.id.tv_back, R.id.tv_previous, R.id.tv_episodes, R.id.tv_next, R.id.tv_audio)
         private val bottomRow = intArrayOf(
-            androidx.media3.ui.R.id.exo_play_pause, androidx.media3.ui.R.id.exo_rew, androidx.media3.ui.R.id.exo_ffwd,
+            MediaIds.id.exo_play_pause, MediaIds.id.exo_rew, MediaIds.id.exo_ffwd,
             R.id.playback_speed, R.id.playback_subtitles, R.id.playback_options
         )
     }

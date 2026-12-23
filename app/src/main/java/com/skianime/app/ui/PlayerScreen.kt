@@ -86,6 +86,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -113,6 +114,7 @@ import com.skianime.app.data.mediaHttpDataSourceFactory
 import com.skianime.app.data.preferredSubtitle
 import com.skianime.app.isTelevision
 import com.skianime.app.ui.theme.LocalDeviceProfile
+import java.util.Formatter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -507,6 +509,20 @@ internal fun PlayerScreen(
 
     val panelOpen = showControlsMenu || showSourceSheet || showSubtitleSheet || showQualitySheet ||
         showSpeedSheet || showResizeModeSheet || showAudioSyncSheet || showEpisodeSheet
+    val directPlayback = sources?.kind == PlaybackKind.HLS || sources?.kind == PlaybackKind.PROGRESSIVE
+    val actualAudio = sources?.audio ?: audioPreference
+    val navigation = PlayerNavigation(
+        audio = actualAudio.label.takeIf { sources != null },
+        onBack = { if (!screenLocked) leavePlayer() },
+        onPrevious = previousEpisodeNumber()?.let { number -> { if (!screenLocked) openEpisode(number) } },
+        onNext = nextEpisodeNumber()?.let { number -> { if (!screenLocked) openEpisode(number) } },
+        onEpisodes = { if (!screenLocked && anime != null) showEpisodeSheet = true },
+        onAudio = {
+            if (!screenLocked) container.settings.setAudioPreference(
+                if (actualAudio == AudioPreference.DUB) AudioPreference.SUB else AudioPreference.DUB
+            )
+        }
+    )
     Box(
         Modifier
             .fillMaxSize()
@@ -594,12 +610,7 @@ internal fun PlayerScreen(
                         onVideoQualitiesChanged = { options -> videoQualities = options },
                         onPlaybackOptions = { if (!screenLocked) showControlsMenu = true },
                         onPlaybackSubtitles = { if (!screenLocked) showSubtitleSheet = true },
-                        onPreviousEpisode = {
-                            previousEpisodeNumber()?.let { openEpisode(it); true } ?: false
-                        },
-                        onNextEpisode = {
-                            nextEpisodeNumber()?.let { openEpisode(it); true } ?: false
-                        },
+                        navigation = navigation,
                         seekIntervalSeconds = seekInterval,
                         gestureSettings = playerGestures,
                         resizeMode = resizeMode,
@@ -773,30 +784,20 @@ internal fun PlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = !screenLocked && !panelOpen && (context.findActivity() as? MainActivity)?.pipMode != true &&
+            visible = (!isTv || !directPlayback || loading || error != null) &&
+                !screenLocked && !panelOpen && (context.findActivity() as? MainActivity)?.pipMode != true &&
                 !ended && !switchingEpisode && episodeSwitchError == null && (controlsVisible || sources?.kind == PlaybackKind.EMBED),
             enter = if (device.compact) EnterTransition.None else fadeIn(tween(160)),
             exit = if (device.compact) ExitTransition.None else fadeOut(tween(120)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            val actualAudio = sources?.audio ?: audioPreference
             PlayerHeader(
-                episode = episode, audio = actualAudio.label.takeIf { sources != null },
-                embeddedTitle = anime?.displayTitle?.takeIf { sources == null || sources?.kind == PlaybackKind.EMBED },
-                onBack = { if (!screenLocked) leavePlayer() },
-                onPrevious = previousEpisodeNumber()?.let { number -> { if (!screenLocked) openEpisode(number) } },
-                onNext = nextEpisodeNumber()?.let { number -> { if (!screenLocked) openEpisode(number) } },
-                onEpisodes = { if (!screenLocked && anime != null) showEpisodeSheet = true },
-                onAudio = {
-                    if (!screenLocked) container.settings.setAudioPreference(
-                        if (actualAudio == AudioPreference.DUB) AudioPreference.SUB else AudioPreference.DUB
-                    )
-                }
+                episode = episode, navigation = navigation,
+                embeddedTitle = anime?.displayTitle?.takeIf { !directPlayback }
             )
         }
     }
 
-    val directPlayback = sources?.kind == PlaybackKind.HLS || sources?.kind == PlaybackKind.PROGRESSIVE
     if (showControlsMenu) {
         PlayerPanel("Playback settings", onDismiss = { showControlsMenu = false }) {
             if (directPlayback) {
@@ -1140,6 +1141,16 @@ internal fun OfflinePlayerScreen(
                 it.episode == entry.episode && it.audio == alternateAudio
             }
             val panelOpen = showOptions || showSubtitles || showSpeed || showEpisodes || showPictureSize || showAudioSync
+            val navigation = PlayerNavigation(
+                audio = entry.audio.label,
+                onBack = { if (!screenLocked) onBack() },
+                onPrevious = previousDownload?.let { download -> { switchToDownload(download.id, saveCurrent = !ended) } },
+                onNext = nextDownload?.let { download -> { switchToDownload(download.id, saveCurrent = !ended) } },
+                onEpisodes = { if (!screenLocked) showEpisodes = true },
+                onAudio = alternateAudioDownload?.let { download -> {
+                    switchToDownload(download.id, alternateAudio, saveCurrent = !ended)
+                } }
+            )
             VideoPlayer(
                 sources = source,
                 offline = true,
@@ -1158,14 +1169,7 @@ internal fun OfflinePlayerScreen(
                 onControlsVisible = { controlsVisible = it },
                 onPlaybackOptions = { if (!screenLocked) showOptions = true },
                 onPlaybackSubtitles = { if (!screenLocked) showSubtitles = true },
-                onPreviousEpisode = {
-                    if (screenLocked || switchingEpisode) true
-                    else previousDownload?.let { switchToDownload(it.id, saveCurrent = !ended) } ?: false
-                },
-                onNextEpisode = {
-                    if (screenLocked || switchingEpisode) true
-                    else nextDownload?.let { switchToDownload(it.id, saveCurrent = !ended) } ?: false
-                },
+                navigation = navigation,
                 seekIntervalSeconds = seekInterval,
                 gestureSettings = playerGestures,
                 resizeMode = resizeMode,
@@ -1352,23 +1356,13 @@ internal fun OfflinePlayerScreen(
                 }
             }
             AnimatedVisibility(
-                visible = controlsVisible && !panelOpen && !screenLocked && !ended && !switchingEpisode && episodeSwitchError == null &&
+                visible = !device.tv && controlsVisible && !panelOpen && !screenLocked && !ended && !switchingEpisode && episodeSwitchError == null &&
                     (LocalContext.current.findActivity() as? MainActivity)?.pipMode != true,
                 enter = if (device.compact) EnterTransition.None else fadeIn(tween(160)),
                 exit = if (device.compact) ExitTransition.None else fadeOut(tween(120)),
                 modifier = Modifier.align(Alignment.TopStart)
             ) {
-                PlayerHeader(
-                    episode = entry.episode,
-                    audio = entry.audio.label,
-                    onBack = { if (!screenLocked) onBack() },
-                    onPrevious = previousDownload?.let { download -> { switchToDownload(download.id, saveCurrent = !ended) } },
-                    onNext = nextDownload?.let { download -> { switchToDownload(download.id, saveCurrent = !ended) } },
-                    onEpisodes = { if (!screenLocked) showEpisodes = true },
-                    onAudio = alternateAudioDownload?.let { download -> {
-                        switchToDownload(download.id, alternateAudio, saveCurrent = !ended)
-                    } }
-                )
+                PlayerHeader(entry.episode, navigation)
             }
         }
     }
@@ -1453,14 +1447,15 @@ internal fun VideoPlayer(
     onStarted: () -> Unit,
     onFinished: () -> Unit,
     onError: (String, Long) -> Unit,
+    navigation: PlayerNavigation,
+    sleepTimer: PlaybackSleepTimer,
+    modifier: Modifier = Modifier,
     onPlaybackOptions: (() -> Unit)? = null,
     onPlaybackSubtitles: (() -> Unit)? = null,
     onPlaybackSpeed: (() -> Unit)? = null,
     onPlaying: (Boolean) -> Unit = {},
     automaticQuality: Boolean = true,
     offline: Boolean = false,
-    onPreviousEpisode: () -> Boolean = { false },
-    onNextEpisode: () -> Boolean = { false },
     seekIntervalSeconds: Int = 10,
     gestureSettings: PlayerGestureSettings = PlayerGestureSettings(),
     resizeMode: Int = 0,
@@ -1472,10 +1467,8 @@ internal fun VideoPlayer(
     sourceDetail: String = "",
     onReduceQuality: () -> Unit = {},
     controlsLocked: Boolean = false,
-    sleepTimer: PlaybackSleepTimer,
     touchLocked: Boolean = false,
-    onSubtitleTracksChanged: (List<Subtitle>, Boolean) -> Unit = { _, _ -> },
-    modifier: Modifier = Modifier
+    onSubtitleTracksChanged: (List<Subtitle>, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val appContainer = remember(context) { (context.applicationContext as com.skianime.app.SkianimeApp).container }
@@ -1538,8 +1531,6 @@ internal fun VideoPlayer(
     val currentOnSubtitleTracksChanged by rememberUpdatedState(onSubtitleTracksChanged)
     val currentOnStarted by rememberUpdatedState(onStarted)
     val currentOnReduceQuality by rememberUpdatedState(onReduceQuality)
-    val currentOnPreviousEpisode by rememberUpdatedState(onPreviousEpisode)
-    val currentOnNextEpisode by rememberUpdatedState(onNextEpisode)
     val currentGestureSettings by rememberUpdatedState(gestureSettings)
     val currentResizeMode by rememberUpdatedState(resizeMode)
     val currentSeekInterval by rememberUpdatedState(seekIntervalSeconds)
@@ -1842,6 +1833,8 @@ internal fun VideoPlayer(
                     controllerHideOnTouch = true
                     setControllerVisibilityListener(
                         PlayerView.ControllerVisibilityListener { visibility ->
+                            if (device.tv && visibility != View.VISIBLE && useController && owner.isActive &&
+                                !currentTouchLocked && !currentControlsLocked && !currentInPip) requestFocus()
                             val visible = visibility == View.VISIBLE && isControllerFullyVisible &&
                                 owner.isActive && !currentTouchLocked && !currentInPip
                             nativeControlsVisible = visible
@@ -1855,9 +1848,10 @@ internal fun VideoPlayer(
                 val view = frame.playerView
                 if (touchLocked || controlsLocked || inPip || !playbackActive) nativeGestures?.cancel()
                 owner.setInputLocked(touchLocked)
+                view.setControllerAnimationEnabled(!inPip && !device.tv && !device.compact)
+                view.setNavigation(navigation)
                 frame.bind(exoPlayer, touchLocked, controlsLocked, inPip, playbackActive)
                 view.applyCaptionStyle(subtitlePreferences.scale, subtitlePreferences.background)
-                view.setControllerAnimationEnabled(!inPip && !device.compact)
                 view.setEpisodeInfo(title, episodeNumber, sourceDetail)
                 view.setSpeedShortcut(playbackSpeed, onPlaybackSpeed != null)
                 view.onSpeed = {
@@ -1870,12 +1864,6 @@ internal fun VideoPlayer(
                 }
                 view.onSubtitles = {
                     if (owner.isActive && !currentTouchLocked && !currentControlsLocked) onPlaybackSubtitles?.invoke()
-                }
-                view.onPreviousEpisode = {
-                    if (!owner.isActive || currentTouchLocked || currentControlsLocked) true else currentOnPreviousEpisode()
-                }
-                view.onNextEpisode = {
-                    if (!owner.isActive || currentTouchLocked || currentControlsLocked) true else currentOnNextEpisode()
                 }
                 view.resizeMode = when (resizeMode) {
                     PlayerResizeMode.FILL.value -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -2267,9 +2255,10 @@ internal fun audioSyncLabel(offsetMs: Int): String = when {
     else -> "−${-offsetMs} ms"
 }
 
+@OptIn(UnstableApi::class)
 internal fun seekPositionLabel(positionMs: Long): String {
-    val seconds = (positionMs.coerceAtLeast(0) / 1000)
-    return "%d:%02d".format(seconds / 60, seconds % 60)
+    val text = StringBuilder()
+    return Util.getStringForTime(text, Formatter(text), positionMs.coerceAtLeast(0))
 }
 
 private fun subtitleMime(subtitle: Subtitle): String {

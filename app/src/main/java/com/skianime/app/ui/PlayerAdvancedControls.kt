@@ -59,17 +59,22 @@ internal enum class PlayerResizeMode(val label: String, val value: Int) {
     }
 }
 
+internal class PlayerNavigation(
+    val audio: String?,
+    val onBack: () -> Unit,
+    val onEpisodes: () -> Unit,
+    val onPrevious: (() -> Unit)? = null,
+    val onNext: (() -> Unit)? = null,
+    val onAudio: (() -> Unit)? = null
+)
+
 @Composable
 internal fun PlayerHeader(
     episode: Int,
-    audio: String?,
-    onBack: () -> Unit,
-    onPrevious: (() -> Unit)?,
-    onNext: (() -> Unit)?,
-    onEpisodes: () -> Unit,
-    onAudio: (() -> Unit)?,
+    navigation: PlayerNavigation,
     embeddedTitle: String? = null
 ) {
+    val audio = navigation.audio
     val shade = remember { Brush.verticalGradient(listOf(Color(0xE507060E), Color(0x8407060E), Color.Transparent)) }
     BoxWithConstraints(Modifier.fillMaxWidth().background(shade).displayCutoutPadding().statusBarsPadding()) {
         val compact = maxWidth < 560.dp
@@ -80,7 +85,7 @@ internal fun PlayerHeader(
             Modifier.fillMaxWidth().padding(start = gutter - 12.dp, end = gutter, top = edge, bottom = 34.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HeaderAction("Back", onBack) {
+            HeaderAction("Back", navigation.onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(26.dp))
             }
             if (!compact) {
@@ -99,20 +104,20 @@ internal fun PlayerHeader(
                 }
             }
             Row(Modifier.focusGroup(), verticalAlignment = Alignment.CenterVertically) {
-                if (!compact) HeaderAction("Previous episode", onPrevious) {
+                if (!compact) HeaderAction("Previous episode", navigation.onPrevious) {
                     Icon(painterResource(R.drawable.ic_player_next), null, Modifier.scale(-1f, 1f))
                 }
-                HeaderAction("Select episode $episode", onEpisodes) {
+                HeaderAction("Select episode $episode", navigation.onEpisodes) {
                     Icon(painterResource(R.drawable.ic_player_episodes), null)
                     Text(if (compact) "E$episode" else "Episodes", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
-                if (!compact) HeaderAction("Next episode", onNext) {
+                if (!compact) HeaderAction("Next episode", navigation.onNext) {
                     Icon(painterResource(R.drawable.ic_player_next), null)
                 }
             }
             if (audio != null) {
                 Spacer(Modifier.width(if (compact) 6.dp else 16.dp))
-                HeaderAction(if (onAudio == null) "Audio: $audio" else "Audio: $audio. Switch audio", onAudio,
+                HeaderAction(if (navigation.onAudio == null) "Audio: $audio" else "Audio: $audio. Switch audio", navigation.onAudio,
                     highlighted = true) {
                     Icon(painterResource(R.drawable.ic_player_audio), null, Modifier.size(19.dp), tint = PlayerColors.primary)
                     Text(audio, style = MaterialTheme.typography.labelLarge, maxLines = 1)

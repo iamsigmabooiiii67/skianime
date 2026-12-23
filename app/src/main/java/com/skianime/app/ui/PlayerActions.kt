@@ -124,7 +124,10 @@ internal fun EpisodeEndCard(
                 }
                 PlayerAction("Replay", onReplay, if (nextEpisode == null) Modifier.focusRequester(focus) else Modifier,
                     icon = R.drawable.ic_player_replay, primary = nextEpisode == null)
-                if (remaining != null) PlayerAction("Cancel autoplay", onCancel)
+                if (remaining != null) PlayerAction("Cancel autoplay", {
+                    if (tv) focus.requestFocus()
+                    onCancel()
+                })
             }
         }
     }

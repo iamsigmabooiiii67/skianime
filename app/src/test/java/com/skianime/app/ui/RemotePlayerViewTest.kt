@@ -83,6 +83,7 @@ class RemotePlayerViewTest {
         }.`when`(player).seekTo(anyLong())
         view =
             LayoutInflater.from(context).inflate(R.layout.playback_view, null) as RemotePlayerView
+        view.setNavigation(PlayerNavigation("Sub", {}, {}))
         view.player = player
         context.setContentView(view)
         view.measure(
@@ -164,6 +165,7 @@ class RemotePlayerViewTest {
     fun subtitleShortcutWorksWhileTheControllerIsAnimating() {
         var opened = 0
         view.onSubtitles = { opened++ }
+        view.setControllerAnimationEnabled(true)
         view.hideController()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
         view.showController()
@@ -174,6 +176,78 @@ class RemotePlayerViewTest {
         assertEquals(1, opened)
         press(KeyEvent.KEYCODE_DPAD_UP)
         assertEquals(androidx.media3.ui.R.id.exo_progress, view.findFocus()?.id)
+    }
+
+    @Test
+    fun dpadSkipsUnavailableEpisodesAndAudioAndRestoresTheOpeners() {
+        var episodes = 0
+        val singleEpisode = PlayerNavigation("Sub", onBack = {}, onEpisodes = { episodes++ })
+        view.setNavigation(singleEpisode)
+        view.requestFocus()
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(R.id.tv_episodes, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(R.id.tv_episodes, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(R.id.tv_back, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        press(KeyEvent.KEYCODE_ENTER)
+        assertEquals(1, episodes)
+        view.setControlsLocked(true)
+        assertFalse(view.findViewById<View>(R.id.tv_episodes).isShown)
+        view.setControlsLocked(false)
+        assertEquals(R.id.tv_episodes, view.findFocus()?.id)
+
+        view.setNavigation(PlayerNavigation("Dub", {}, {}, onAudio = {}))
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(R.id.tv_audio, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(androidx.media3.ui.R.id.exo_progress, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(R.id.tv_audio, view.findFocus()?.id)
+        view.setNavigation(singleEpisode)
+        assertEquals(R.id.tv_episodes, view.findFocus()?.id)
+        assertEquals(50_000L, position)
+    }
+
+    @Test
+    fun remoteKeepsWorkingWhenTheSkipPromptExpiresAndWhenControlsHide() {
+        view.setNavigation(PlayerNavigation("Sub", {}, {}))
+        view.setActiveSkip(SkipInterval("op", 10.0, 55.0))
+        view.requestFocus()
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(R.id.skip_segment, view.findFocus()?.id)
+        view.setActiveSkip(null)
+        assertEquals(androidx.media3.ui.R.id.exo_progress, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(R.id.tv_episodes, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_BACK)
+        assertFalse(view.isControllerFullyVisible)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(androidx.media3.ui.R.id.exo_play_pause, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_BUTTON_A)
+        verify(player).pause()
+    }
+
+    @Test
+    fun heldRemoteKeysLimitDecoderSeeksAndDoNotDoubleActivate() {
+        val calls = mutableListOf<String>()
+        view.setNavigation(PlayerNavigation("Sub", {}, {}, onPrevious = { calls += "previous" }, onNext = { calls += "next" }))
+        view.onSubtitles = { calls += "subtitles" }
+        fun hold(key: Int) {
+            for ((count, time) in listOf(0L, 60L, 120L, 300L).withIndex()) {
+                assertTrue(view.dispatchKeyEvent(KeyEvent(0, time, KeyEvent.ACTION_DOWN, key, count)))
+            }
+            assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key)))
+        }
+        hold(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(70_000L, position)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(80_000L, position)
+        hold(KeyEvent.KEYCODE_CHANNEL_UP)
+        hold(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        hold(KeyEvent.KEYCODE_CAPTIONS)
+        assertEquals(listOf("next", "previous", "subtitles"), calls)
     }
 
     @Test

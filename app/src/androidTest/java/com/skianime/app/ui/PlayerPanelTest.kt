@@ -107,8 +107,8 @@ class PlayerPanelTest {
     fun compactProfileRendersPausesChangesSpeedSeeksFinishesAndReplays() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val device = instrumentation.targetContext.deviceProfile()
-        val tvRun = InstrumentationRegistry.getArguments().getString("expectTv32") == "true"
-        if (tvRun) {
+        val tvRun = device.tv
+        if (InstrumentationRegistry.getArguments().getString("expectTv32") == "true") {
             assertTrue("Expected Leanback on a 32-bit process, got $device", device.tv && !device.process64Bit)
             assertTrue(device.compact)
         }
@@ -122,6 +122,11 @@ class PlayerPanelTest {
         val sheet = mutableStateOf<String?>(null)
         val ended = mutableStateOf(false)
         val restart = mutableIntStateOf(0)
+        val topActions = mutableListOf<String>()
+        val navigation = PlayerNavigation(
+            audio = "Sub", onBack = { topActions += "back" }, onEpisodes = { sheet.value = "episodes" },
+            onPrevious = { topActions += "previous" }, onNext = { topActions += "next" }, onAudio = { topActions += "audio" }
+        )
         val starts = AtomicInteger()
         val ends = AtomicInteger()
         val failure = AtomicReference<String>()
@@ -146,7 +151,8 @@ class PlayerPanelTest {
                                 starts.incrementAndGet()
                             },
                             onFinished = { ended.value = true; ends.incrementAndGet() }, onError = { message, _ -> failure.set(message) },
-                            onPlaybackSpeed = { sheet.value = "speed" }, onPlaybackOptions = { sheet.value = "settings" }, onPlaybackSubtitles = {},
+                            onPlaybackSpeed = { sheet.value = "speed" }, onPlaybackOptions = { sheet.value = "settings" },
+                            onPlaybackSubtitles = { sheet.value = "subtitles" }, navigation = navigation,
                             offline = true, sleepTimer = timer, seekIntervalSeconds = 5, controlsLocked = sheet.value != null,
                             touchLocked = ended.value,
                             showPlaybackStats = speed.value != 1f, modifier = Modifier.fillMaxSize()
@@ -156,21 +162,26 @@ class PlayerPanelTest {
                                 ended.value = false
                                 restart.intValue++
                             }, onNext = {})
-                        } else if (sheet.value == null) {
-                            PlayerHeader(12, "Sub", {}, {}, {}, { sheet.value = "episodes" }, {})
+                        } else if (!device.tv && sheet.value == null) {
+                            PlayerHeader(12, navigation)
                         }
                     }
                     when (sheet.value) {
                         "speed" -> PlaybackSpeedSheet(speed.value, { speed.value = it; sheet.value = null }, { sheet.value = null })
                         "settings" -> PlayerPanel("Playback settings", onDismiss = { sheet.value = null }) {
-                            PlaybackSettingsRows(PlayerTitlePreferences(speed = speed.value), "English", {},
-                                { sheet.value = "speed" }, {}, {})
+                            PlaybackSettingsRows(PlayerTitlePreferences(speed = speed.value), "English", { sheet.value = "subtitles" },
+                                { sheet.value = "speed" }, { sheet.value = "size" }, { sheet.value = "sync" })
                             PanelSection("Downloads")
                             PlayerPanelRow("Episodes", "24 downloaded", icon = R.drawable.ic_player_episodes,
                                 onClick = { sheet.value = "episodes" })
                             SleepTimerRow(timer)
                         }
                         "episodes" -> PlayerEpisodeSelector((1..24).toList(), 12, { sheet.value = null }) { sheet.value = null }
+                        "subtitles" -> PlayerPanel("Subtitles", { sheet.value = null }) {
+                            PlayerPanelRow("English", selected = true, onClick = { sheet.value = null })
+                        }
+                        "size" -> PictureSizeSheet(0, { sheet.value = null }) { sheet.value = null }
+                        "sync" -> AudioSyncSheet(0, { sheet.value = null }) {}
                         else -> Unit
                     }
                 }
@@ -196,6 +207,14 @@ class PlayerPanelTest {
         }
         screenshot("player-offline-controls.png")
         val beforeScrub = rule.runOnIdle { requireNotNull(native.player).currentPosition }
+        if (tvRun) {
+            exerciseTvRemote(native)
+            rule.runOnIdle {
+                assertEquals(listOf("previous", "back", "next", "audio"), topActions)
+                assertEquals(beforeScrub, requireNotNull(native.player).currentPosition)
+                assertFalse(requireNotNull(native.player).playWhenReady)
+            }
+        }
         val downTime = SystemClock.uptimeMillis()
         fun scrub(action: Int) = rule.runOnIdle {
             val timeline = native.findViewById<View>(androidx.media3.ui.R.id.exo_progress)
@@ -210,6 +229,7 @@ class PlayerPanelTest {
         rule.runOnIdle {
             val preview = native.findViewById<TextView>(R.id.scrub_preview)
             assertTrue(preview.isShown && preview.text.startsWith("Ending"))
+            assertTrue(preview.text.endsWith(native.findViewById<TextView>(androidx.media3.ui.R.id.exo_position).text))
             assertFalse(native.findViewById<View>(R.id.player_metadata).isShown)
         }
         screenshot("player-scrubbing.png")
@@ -217,32 +237,39 @@ class PlayerPanelTest {
         rule.runOnIdle {
             assertEquals(beforeScrub, requireNotNull(native.player).currentPosition)
             assertTrue(native.findViewById<View>(R.id.player_metadata).isShown)
-            native.findViewById<View>(R.id.playback_options).performClick()
+            if (!tvRun) native.findViewById<View>(R.id.playback_options).performClick()
         }
-        rule.onNodeWithText("Playback speed").assertIsDisplayed()
-        screenshot("player-offline-settings.png")
-        rule.onNodeWithContentDescription("Close Playback settings").performClick()
-        rule.onNodeWithContentDescription("Select episode 12").performClick()
-        rule.onNodeWithText("Episode 12").assertIsSelected()
-        screenshot("player-episodes.png")
-        rule.onNodeWithContentDescription("Close Episodes").performClick()
-        rule.runOnIdle { native.findViewById<View>(R.id.playback_speed).performClick() }
+        if (tvRun) {
+            remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else {
+            rule.onNodeWithText("Playback speed").assertIsDisplayed()
+            screenshot("player-offline-settings.png")
+            rule.onNodeWithContentDescription("Close Playback settings").performClick()
+            rule.onNodeWithContentDescription("Select episode 12").performClick()
+            rule.onNodeWithText("Episode 12").assertIsSelected()
+            screenshot("player-episodes.png")
+            rule.onNodeWithContentDescription("Close Episodes").performClick()
+            rule.runOnIdle { native.findViewById<View>(R.id.playback_speed).performClick() }
+        }
         rule.onNodeWithText("1x").assertIsSelected()
         screenshot("player-speed.png")
-        rule.onNodeWithText("1.75x").performScrollTo().performClick()
+        if (tvRun) {
+            rule.onNodeWithText("1x").assertIsFocused()
+            repeat(2) { remoteKey(KeyEvent.KEYCODE_DPAD_DOWN) }
+            rule.onNodeWithText("1.75x").assertIsFocused()
+            remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            assertRemoteFocus(native, R.id.playback_speed)
+            remoteKey(KeyEvent.KEYCODE_DPAD_UP)
+            assertRemoteFocus(native, androidx.media3.ui.R.id.exo_progress)
+        } else rule.onNodeWithText("1.75x").performScrollTo().performClick()
         rule.runOnIdle {
             val player = requireNotNull(native.player)
             assertEquals(1.75f, player.playbackParameters.speed, 0.001f)
             assertFalse(player.playWhenReady)
-            val before = player.currentPosition
-            if (tvRun) {
-                native.requestFocus()
-                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-                    assertTrue(native.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_DPAD_RIGHT)))
-                }
-            } else native.findViewById<View>(androidx.media3.ui.R.id.exo_ffwd).performClick()
-            assertEquals(before + 5_000L, player.currentPosition)
+            if (!tvRun) native.findViewById<View>(androidx.media3.ui.R.id.exo_ffwd).performClick()
         }
+        if (tvRun) remoteKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        rule.runOnIdle { assertEquals(beforeScrub + 5_000L, requireNotNull(native.player).currentPosition) }
         screenshot("player-offline-stats.png")
         rule.runOnIdle {
             val player = requireNotNull(native.player)
@@ -253,7 +280,12 @@ class PlayerPanelTest {
         assertEquals(1, starts.get())
         rule.onNodeWithText("Episode 13").assertIsDisplayed()
         screenshot("player-end.png")
-        rule.onNodeWithText("Replay").performClick()
+        if (tvRun) {
+            rule.onNodeWithText("Next episode").assertIsFocused()
+            remoteKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            rule.onNodeWithText("Replay").assertIsFocused()
+            remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else rule.onNodeWithText("Replay").performClick()
         awaitEvent { starts.get() == 2 }
         rule.runOnIdle {
             val player = requireNotNull(native.player)
@@ -263,6 +295,97 @@ class PlayerPanelTest {
         }
         val folder = File(instrumentation.targetContext.getExternalFilesDir(null), "player-ui")
         File(folder, "offline-timing.txt").writeText("$device\nCompose to first frame: ${firstFrame.get()} ms\n")
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun exerciseTvRemote(native: RemotePlayerView) {
+        fun move(key: Int, expected: Int) {
+            remoteKey(key)
+            assertRemoteFocus(native, expected)
+        }
+        val up = KeyEvent.KEYCODE_DPAD_UP
+        val down = KeyEvent.KEYCODE_DPAD_DOWN
+        val left = KeyEvent.KEYCODE_DPAD_LEFT
+        val right = KeyEvent.KEYCODE_DPAD_RIGHT
+        val ok = KeyEvent.KEYCODE_DPAD_CENTER
+        val back = KeyEvent.KEYCODE_BACK
+        remoteKey(back)
+        rule.runOnIdle { assertFalse(native.isControllerFullyVisible) }
+        move(up, R.id.skip_segment)
+        move(up, R.id.tv_episodes)
+        screenshot("tv-remote-header.png")
+        move(left, R.id.tv_previous)
+        remoteKey(ok)
+        move(left, R.id.tv_back)
+        remoteKey(ok)
+        move(right, R.id.tv_previous)
+        move(right, R.id.tv_episodes)
+        move(right, R.id.tv_next)
+        remoteKey(ok)
+        move(right, R.id.tv_audio)
+        remoteKey(ok)
+        move(left, R.id.tv_next)
+        move(left, R.id.tv_episodes)
+        remoteKey(ok)
+        rule.onNodeWithText("Episode 12").assertIsSelected().assertIsFocused()
+        screenshot("player-episodes.png")
+        remoteKey(down)
+        rule.onNodeWithText("Episode 13").assertIsFocused()
+        move(back, R.id.tv_episodes)
+        move(down, R.id.skip_segment)
+        move(down, androidx.media3.ui.R.id.exo_progress)
+        move(down, R.id.playback_options)
+        remoteKey(ok)
+        rule.onNodeWithText("Playback speed").assertIsDisplayed()
+        screenshot("player-offline-settings.png")
+        remoteKey(down)
+        rule.onNodeWithText("Subtitles").assertIsFocused()
+        remoteKey(down)
+        rule.onNodeWithText("Playback speed").assertIsFocused()
+        remoteKey(down)
+        rule.onNodeWithText("Picture size").assertIsFocused()
+        remoteKey(ok)
+        remoteKey(down)
+        rule.onNodeWithText("Fit").assertIsSelected().assertIsFocused()
+        move(back, R.id.playback_options)
+        remoteKey(ok)
+        repeat(4) { remoteKey(down) }
+        rule.onNodeWithText("Audio sync").assertIsFocused()
+        remoteKey(ok)
+        remoteKey(down)
+        rule.onNodeWithText("Later").assertIsFocused()
+        remoteKey(left)
+        rule.onNodeWithText("Earlier").assertIsFocused()
+        remoteKey(down)
+        rule.onNodeWithText("Reset timing").assertIsFocused()
+        move(back, R.id.playback_options)
+        move(left, R.id.playback_subtitles)
+        remoteKey(ok)
+        rule.onNodeWithText("English").assertIsSelected()
+        move(back, R.id.playback_subtitles)
+        move(left, R.id.playback_speed)
+        move(left, androidx.media3.ui.R.id.exo_ffwd)
+        move(left, androidx.media3.ui.R.id.exo_rew)
+        move(left, androidx.media3.ui.R.id.exo_play_pause)
+        move(up, androidx.media3.ui.R.id.exo_progress)
+        move(down, androidx.media3.ui.R.id.exo_play_pause)
+        move(right, androidx.media3.ui.R.id.exo_rew)
+        move(right, androidx.media3.ui.R.id.exo_ffwd)
+        move(right, R.id.playback_speed)
+        screenshot("tv-remote-actions.png")
+    }
+
+    private fun remoteKey(code: Int) {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        assertTrue("Could not send ${KeyEvent.keyCodeToString(code)}", device.pressKeyCode(code))
+        rule.waitForIdle()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun assertRemoteFocus(native: RemotePlayerView, expected: Int) = rule.runOnIdle {
+        val view = native.findViewById<View>(expected)
+        assertTrue("Expected ${native.resources.getResourceEntryName(expected)}, focused: ${rule.activity.currentFocus}",
+            view.isShown && view.isFocused)
     }
 
     @Test
@@ -296,7 +419,13 @@ class PlayerPanelTest {
                 }
             }
         }
-        rule.onNodeWithText("Speed 12").performScrollTo().performClick().assertIsSelected()
+        if (InstrumentationRegistry.getInstrumentation().targetContext.deviceProfile().tv) {
+            rule.onNodeWithContentDescription("Close Playback speed").assertIsFocused()
+            repeat(12) { remoteKey(KeyEvent.KEYCODE_DPAD_DOWN) }
+            rule.onNodeWithText("Speed 12").assertIsFocused().assertIsDisplayed()
+            remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            rule.onNodeWithText("Speed 12").assertIsSelected()
+        } else rule.onNodeWithText("Speed 12").performScrollTo().performClick().assertIsSelected()
         assertEquals(11, selected.value)
         screenshot("player-panel-scroll.png")
     }

@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tv_header"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/player_header_scrim"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="@dimen/player_gutter"
+    android:paddingEnd="@dimen/player_gutter"
+    android:paddingTop="@dimen/player_edge"
+    android:paddingBottom="34dp">
+
+    <ImageButton
+        android:id="@+id/tv_back"
+        style="@style/PlayerControl"
+        android:layout_marginStart="-12dp"
+        android:contentDescription="@string/player_back"
+        android:src="@drawable/ic_player_back" />
+
+    <View
+        android:layout_width="1dp"
+        android:layout_height="22dp"
+        android:layout_marginStart="6dp"
+        android:background="#60FFFFFF" />
+
+    <TextView
+        android:id="@+id/tv_brand"
+        style="@style/PlayerTime"
+        android:layout_width="0dp"
+        android:layout_weight="1"
+        android:paddingStart="18dp"
+        android:paddingEnd="0dp"
+        android:fontFamily="sans-serif-black"
+        android:letterSpacing="-0.035"
+        android:importantForAccessibility="no"
+        android:text="@string/player_brand"
+        android:textSize="22sp" />
+
+    <ImageButton
+        android:id="@+id/tv_previous"
+        style="@style/PlayerControl"
+        android:rotation="180"
+        android:contentDescription="@string/player_previous"
+        android:src="@drawable/ic_player_next" />
+
+    <Button
+        android:id="@+id/tv_episodes"
+        style="@style/PlayerShortcut"
+        android:drawableStart="@drawable/ic_player_episodes"
+        android:drawablePadding="9dp"
+        android:contentDescription="@string/player_episodes"
+        android:text="@string/player_episodes" />
+
+    <ImageButton
+        android:id="@+id/tv_next"
+        style="@style/PlayerControl"
+        android:contentDescription="@string/player_next"
+        android:src="@drawable/ic_player_next" />
+
+    <Button
+        android:id="@+id/tv_audio"
+        style="@style/PlayerShortcut"
+        android:layout_marginStart="12dp"
+        android:background="@drawable/player_audio_background"
+        android:drawableStart="@drawable/ic_player_audio"
+        android:drawableTint="@color/player_rose"
+        android:drawablePadding="9dp" />
+</LinearLayout>

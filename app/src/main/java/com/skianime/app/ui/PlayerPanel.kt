@@ -40,15 +40,20 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -102,14 +107,19 @@ internal fun PlayerPanelFrame(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val closeFocus = remember { FocusRequester() }
-    val closeInteraction = remember { MutableInteractionSource() }
-    val closeFocused by closeInteraction.collectIsFocusedAsState()
+    var closeFocused by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val isTv = remember(context) { context.isTelevision() }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        val input = LocalInputModeManager.current
+        LaunchedEffect(isTv, focusClose) {
+            if (!isTv) return@LaunchedEffect
+            input.requestInputMode(InputMode.Keyboard)
+            if (focusClose) closeFocus.requestFocus()
+        }
         MaterialTheme(colorScheme = PlayerColors) {
             Box(Modifier.fillMaxSize()) {
                 Box(
@@ -142,8 +152,8 @@ internal fun PlayerPanelFrame(
                                 modifier = Modifier.weight(1f).semantics { heading() })
                             IconButton(
                                 onClick = onDismiss,
-                                interactionSource = closeInteraction,
                                 modifier = Modifier.focusRequester(closeFocus)
+                                    .onFocusChanged { closeFocused = it.isFocused }
                                     .border(2.dp, if (closeFocused) PlayerColors.primary else Color.Transparent, RoundedCornerShape(12.dp))
                             ) {
                                 Icon(Icons.Default.Close, contentDescription = "Close $title")
@@ -154,9 +164,6 @@ internal fun PlayerPanelFrame(
                     }
                 }
             }
-        }
-        LaunchedEffect(focusClose) {
-            if (isTv && focusClose) closeFocus.requestFocus()
         }
     }
 }

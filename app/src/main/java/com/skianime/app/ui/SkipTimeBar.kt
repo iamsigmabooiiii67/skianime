@@ -27,6 +27,7 @@ internal class SkipTimeBar @JvmOverloads constructor(
     private var positionMs = 0L
     private var bufferedMs = 0L
     private var scrubMs = -1L
+    private var scrubChapter: String? = null
     private var intervals = emptyList<SkipInterval>()
     var onPreview: (String?) -> Unit = {}
 
@@ -43,11 +44,13 @@ internal class SkipTimeBar @JvmOverloads constructor(
     }
 
     private fun preview(position: Long) {
-        val changed = scrubMs < 0 || position / 1000 != scrubMs / 1000
+        val chapter = intervals.firstOrNull { position >= it.startSeconds * 1000 && position < it.endSeconds * 1000 }?.type
+        // The adjacent Media3 timestamp rounds to the nearest second.
+        val changed = scrubMs < 0 || (position + 500) / 1000 != (scrubMs + 500) / 1000 || chapter != scrubChapter
         scrubMs = position
         if (!changed) return
-        val chapter = intervals.firstOrNull { position >= it.startSeconds * 1000 && position < it.endSeconds * 1000 }
-        val prefix = when (chapter?.type) {
+        scrubChapter = chapter
+        val prefix = when (chapter) {
             "op" -> "Opening  ·  "
             "ed" -> "Ending  ·  "
             else -> ""

@@ -27,6 +27,11 @@ internal class PlaybackInputFrame(context: Context) : FrameLayout(context) {
         // Detaching a PlayerView clears both its video surface and its subtitle cues.
         if (playerView.player !== player) playerView.player = player
         val locked = screenLocked || controlsLocked || inPip || !active
+        val restoringInput = inputLocked && !locked
+        if (locked != inputLocked) {
+            // Keep the hidden video from taking focus back from a dialog or the replay card.
+            descendantFocusability = if (locked) FOCUS_BLOCK_DESCENDANTS else FOCUS_BEFORE_DESCENDANTS
+        }
         if (locked && !inputLocked) {
             awaitTouchDown = true
             blockedKeys += downKeys
@@ -43,6 +48,7 @@ internal class PlaybackInputFrame(context: Context) : FrameLayout(context) {
         inputLocked = locked
         playerView.useController = active && !inPip && !screenLocked
         playerView.setControlsLocked((controlsLocked || screenLocked) && !inPip)
+        if (restoringInput) playerView.restoreRemoteInput()
         playerView.importantForAccessibility = if (inputLocked) {
             IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         } else {
