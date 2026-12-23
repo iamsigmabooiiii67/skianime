@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
@@ -270,8 +271,8 @@ class PlayerPanelTest {
             rule.onNodeWithContentDescription("Close Playback settings").performClick()
             rule.onNodeWithContentDescription("Select episode 12").performClick()
             rule.onNodeWithText("Episode 12").assertIsSelected()
-            assertSingleLine("Episode 12")
             screenshot("player-episodes.png")
+            assertSingleLine("Episode 12")
             rule.onNodeWithContentDescription("Close Episodes").performClick()
             rule.runOnIdle { native.findViewById<View>(R.id.playback_speed).performClick() }
         }
@@ -527,12 +528,13 @@ class PlayerPanelTest {
         rule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
-                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(PlayerColors.surface), contentAlignment = Alignment.Center) {
                     PlayerPanelRow("Episode 1200", modifier = Modifier.width(272.dp), detail = "Now playing", selected = true,
                         icon = R.drawable.ic_player_audio, onClick = {})
                 }
             }
         }
+        screenshot("player-large-text.png")
         assertSingleLine("Episode 1200")
         assertSingleLine("Now playing")
     }
@@ -543,7 +545,12 @@ class PlayerPanelTest {
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
         val layout = results.single()
         assertEquals("$label wrapped", 1, layout.lineCount)
-        assertFalse("$label clipped", layout.hasVisualOverflow)
+        assertFalse("$label ellipsized", layout.isLineEllipsized(0))
+        assertEquals("$label truncated", label.length, layout.getLineEnd(0, visibleEnd = true))
+        // Compose 1.11 uses the entire available width for semantics paragraphs (b/586010498).
+        val width = layout.getLineRight(0) - layout.getLineLeft(0)
+        assertTrue("$label needs $width px in ${layout.size}", width <= layout.size.width)
+        assertFalse("$label clipped vertically", layout.didOverflowHeight)
     }
 
     @Test
