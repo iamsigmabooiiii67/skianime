@@ -14,6 +14,7 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
@@ -25,10 +26,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -38,6 +41,9 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.descendants
 import androidx.media3.common.Player
@@ -178,7 +184,7 @@ class PlayerPanelTest {
                             PlaybackSettingsRows(PlayerTitlePreferences(speed = speed.value), "English", { sheet.value = "subtitles" },
                                 { sheet.value = "speed" }, { sheet.value = "size" }, { sheet.value = "sync" })
                             PanelSection("Downloads")
-                            PlayerPanelRow("Episodes", "24 downloaded", icon = R.drawable.ic_player_episodes,
+                            PlayerPanelRow("Episodes", detail = "24 downloaded", icon = R.drawable.ic_player_episodes,
                                 onClick = { sheet.value = "episodes" })
                             SleepTimerRow(timer)
                             PlayerPanelRow("Screen lock", icon = R.drawable.ic_player_lock, onClick = {
@@ -264,6 +270,7 @@ class PlayerPanelTest {
             rule.onNodeWithContentDescription("Close Playback settings").performClick()
             rule.onNodeWithContentDescription("Select episode 12").performClick()
             rule.onNodeWithText("Episode 12").assertIsSelected()
+            assertSingleLine("Episode 12")
             screenshot("player-episodes.png")
             rule.onNodeWithContentDescription("Close Episodes").performClick()
             rule.runOnIdle { native.findViewById<View>(R.id.playback_speed).performClick() }
@@ -507,11 +514,36 @@ class PlayerPanelTest {
             LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
             PlayerEpisodeSelector((1..500).toList(), 320, onDismiss = {}) { selected = it }
         }
+        assertSingleLine("Episode 320")
         rule.onNodeWithText("Episode 320").assertIsDisplayed().assertIsSelected()
             .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         rule.onNodeWithText("Episode 320").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         rule.onNodeWithText("Episode 321").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         rule.runOnIdle { assertEquals(321, selected) }
+    }
+
+    @Test
+    fun narrowPanelKeepsEpisodeAndStatusLabelsIntactWithLargeText() {
+        rule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.5f)) {
+                Box(Modifier.fillMaxSize()) {
+                    PlayerPanelRow("Episode 1200", modifier = Modifier.width(272.dp), detail = "Now playing", selected = true,
+                        icon = R.drawable.ic_player_audio, onClick = {})
+                }
+            }
+        }
+        assertSingleLine("Episode 1200")
+        assertSingleLine("Now playing")
+    }
+
+    private fun assertSingleLine(label: String) {
+        val results = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        val layout = results.single()
+        assertEquals("$label wrapped", 1, layout.lineCount)
+        assertFalse("$label clipped", layout.hasVisualOverflow)
     }
 
     @Test
@@ -521,7 +553,7 @@ class PlayerPanelTest {
             MaterialTheme(colorScheme = lightColorScheme()) {
                 PlayerPanel("Playback settings", onDismiss = { closed = true }) {
                     PlaybackSettingsRows(PlayerTitlePreferences(), "English", {}, {}, {}, {}, quality = "720p", onQuality = {})
-                    PlayerPanelRow("Sources", "AniLight", icon = R.drawable.ic_player_source, onClick = {})
+                    PlayerPanelRow("Sources", detail = "AniLight", icon = R.drawable.ic_player_source, onClick = {})
                 }
             }
         }
@@ -539,10 +571,12 @@ class PlayerPanelTest {
             PlayerPanel("Video quality", onDismiss = {}) {
                 val input = LocalInputModeManager.current
                 LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
+                PlayerPanelRow("Unavailable", enabled = false, onClick = { error("Disabled row was activated") })
                 PlayerPanelRow("Auto", selected = true, onClick = { selected = true })
                 PlayerPanelRow("720p", onClick = {})
             }
         }
+        rule.onNodeWithText("Unavailable").assertIsNotEnabled()
         rule.onNodeWithContentDescription("Close Video quality")
             .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         rule.onNodeWithContentDescription("Close Video quality").assertIsFocused()

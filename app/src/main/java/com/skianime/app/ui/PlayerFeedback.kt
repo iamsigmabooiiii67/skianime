@@ -85,16 +85,16 @@ internal fun PlaybackSpeedSheet(
 @Composable
 internal fun AutoplayRows(container: AppContainer, autoplay: Boolean, stop: Boolean, countdown: Int) {
     val enabled = autoplay && !stop
-    PlayerPanelRow("Autoplay next episode", if (enabled) "On" else "Off", icon = R.drawable.ic_player_next, selected = enabled, onClick = {
+    PlayerPanelRow("Autoplay next episode", detail = if (enabled) "On" else "Off", icon = R.drawable.ic_player_next, selected = enabled, onClick = {
         if (!enabled) container.settings.setStopAtEpisodeEnd(false)
         container.settings.setAutoplayNextEpisode(!enabled)
     })
-    PlayerPanelRow("Stop at episode end", if (stop) "On" else "Off", icon = R.drawable.ic_player_pause, selected = stop, onClick = {
+    PlayerPanelRow("Stop at episode end", detail = if (stop) "On" else "Off", icon = R.drawable.ic_player_pause, selected = stop, onClick = {
         container.settings.setStopAtEpisodeEnd(!stop)
     })
     if (enabled) {
         val choices = listOf(3, 5, 10, 15, 30)
-        PlayerPanelRow("Autoplay countdown", "${countdown}s", icon = R.drawable.ic_player_timer, onClick = {
+        PlayerPanelRow("Autoplay countdown", detail = "${countdown}s", icon = R.drawable.ic_player_timer, onClick = {
             container.settings.setAutoplayCountdownSeconds(choices[(choices.indexOf(countdown) + 1) % choices.size])
         })
     }
@@ -109,7 +109,7 @@ internal fun SleepTimerRow(timer: PlaybackSleepTimer) {
             remaining = timer.remainingLabel()
         }
     }
-    PlayerPanelRow("Sleep timer", remaining, icon = R.drawable.ic_player_timer, onClick = timer::cycle)
+    PlayerPanelRow("Sleep timer", detail = remaining, icon = R.drawable.ic_player_timer, onClick = timer::cycle)
 }
 
 @Composable

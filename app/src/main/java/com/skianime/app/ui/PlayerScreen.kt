@@ -1222,8 +1222,9 @@ internal fun OfflinePlayerScreen(
                     )
                     PlayerPanelRow(
                         "Audio",
-                        "${entry.audio.label} · ${if (alternateAudioDownload == null) "no ${alternateAudio.label} download" else "switch to ${alternateAudio.label}"}",
+                        detail = "${entry.audio.label} · ${if (alternateAudioDownload == null) "no ${alternateAudio.label} download" else "switch to ${alternateAudio.label}"}",
                         icon = R.drawable.ic_player_audio,
+                        enabled = alternateAudioDownload != null,
                         onClick = {
                             alternateAudioDownload?.let { download ->
                                 switchToDownload(download.id, alternateAudio, saveCurrent = !ended)
@@ -1232,17 +1233,17 @@ internal fun OfflinePlayerScreen(
                         }
                     )
                     PanelSection("Downloads")
-                    PlayerPanelRow("Episodes", "${verifiedEpisodes.size} downloaded", icon = R.drawable.ic_player_episodes, onClick = {
+                    PlayerPanelRow("Episodes", detail = "${verifiedEpisodes.size} downloaded", icon = R.drawable.ic_player_episodes, onClick = {
                         showOptions = false
                         showEpisodes = true
                     })
                     SleepTimerRow(sleepTimer)
                     AutoplayRows(container, autoplayNextEpisode, stopAtEpisodeEnd, autoplayCountdown)
                     PanelSection("Player")
-                    PlayerPanelRow("Playback statistics", if (showStats) "On" else "Off", icon = R.drawable.ic_player_stats, onClick = {
+                    PlayerPanelRow("Playback statistics", detail = if (showStats) "On" else "Off", icon = R.drawable.ic_player_stats, onClick = {
                         showStats = !showStats
                     })
-                    PlayerPanelRow("Screen lock", if (screenLocked) "On" else "Off", icon = R.drawable.ic_player_lock, onClick = {
+                    PlayerPanelRow("Screen lock", detail = if (screenLocked) "On" else "Off", icon = R.drawable.ic_player_lock, onClick = {
                         screenLocked = !screenLocked
                         showOptions = false
                     })
@@ -2171,13 +2172,13 @@ internal fun SubtitleSheet(
         subtitles.forEach { subtitle ->
             val label = subtitle.label.ifBlank { subtitle.language }
             val detail = subtitle.language.takeIf { it.isNotBlank() && !label.contains(it, ignoreCase = true) }
-            PlayerPanelRow(label, detail, selected = selected == subtitle, onClick = { onSelect(subtitle) })
+            PlayerPanelRow(label, detail = detail, selected = selected == subtitle, onClick = { onSelect(subtitle) })
         }
         PanelSection("Appearance")
         PlayerAdjustment("${(prefs.scale * 100).toInt()}%", "Smaller", "Larger",
             onLess = { settings.setSubtitles(prefs.copy(scale = prefs.scale - 0.1f)) },
             onMore = { settings.setSubtitles(prefs.copy(scale = prefs.scale + 0.1f)) })
-        PlayerPanelRow("Dark background", if (prefs.background) "On" else "Off", selected = prefs.background,
+        PlayerPanelRow("Dark background", detail = if (prefs.background) "On" else "Off", selected = prefs.background,
             onClick = { settings.setSubtitles(prefs.copy(background = !prefs.background)) })
         PanelSection("Timing")
         PlayerAdjustment("${prefs.offsetMs / 1000.0}s", "Earlier", "Later",

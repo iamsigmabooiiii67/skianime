@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.recalculateWindowInsets
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -130,7 +133,9 @@ internal fun PlayerPanelFrame(
                         .semantics { hideFromAccessibility() }
                 )
                 Surface(
-                    modifier = Modifier.align(Alignment.CenterEnd).widthIn(max = if (isTv) 392.dp else 368.dp).fillMaxSize(),
+                    // Only reserve space for cutouts and system bars that overlap this side of the screen.
+                    modifier = Modifier.align(Alignment.CenterEnd).widthIn(max = if (isTv) 392.dp else 368.dp)
+                        .fillMaxSize().recalculateWindowInsets(),
                     shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
                     color = PlayerColors.surface, contentColor = PlayerColors.onSurface
                 ) {
@@ -176,11 +181,12 @@ internal fun PlaybackSettingsRows(
     quality: String = "Auto",
     onQuality: (() -> Unit)? = null
 ) {
-    PlayerPanelRow("Subtitles", subtitle, icon = R.drawable.ic_player_subtitles, onClick = onSubtitles)
-    if (onQuality != null) PlayerPanelRow("Video quality", quality, icon = R.drawable.ic_player_quality, onClick = onQuality)
-    PlayerPanelRow("Playback speed", speedLabel(preferences.speed), icon = R.drawable.ic_player_speed, onClick = onSpeed)
-    PlayerPanelRow("Picture size", PlayerResizeMode.from(preferences.resizeMode).label, icon = R.drawable.ic_player_resize, onClick = onPictureSize)
-    PlayerPanelRow("Audio sync", audioSyncLabel(preferences.audioOffsetMs), icon = R.drawable.ic_player_audio, onClick = onAudioSync)
+    PlayerPanelRow("Subtitles", detail = subtitle, icon = R.drawable.ic_player_subtitles, onClick = onSubtitles)
+    if (onQuality != null) PlayerPanelRow("Video quality", detail = quality, icon = R.drawable.ic_player_quality, onClick = onQuality)
+    PlayerPanelRow("Playback speed", detail = speedLabel(preferences.speed), icon = R.drawable.ic_player_speed, onClick = onSpeed)
+    PlayerPanelRow("Picture size", detail = PlayerResizeMode.from(preferences.resizeMode).label,
+        icon = R.drawable.ic_player_resize, onClick = onPictureSize)
+    PlayerPanelRow("Audio sync", detail = audioSyncLabel(preferences.audioOffsetMs), icon = R.drawable.ic_player_audio, onClick = onAudioSync)
 }
 
 @Composable
@@ -193,7 +199,7 @@ internal fun PictureSizeSheet(mode: Int, onDismiss: () -> Unit, onSelect: (Int) 
                 PlayerResizeMode.STRETCH -> "Match the screen proportions"
                 PlayerResizeMode.ZOOM -> "Enlarge the cropped picture by 20%"
             }
-            PlayerPanelRow(choice.label, detail, selected = choice.value == mode,
+            PlayerPanelRow(choice.label, detail = detail, selected = choice.value == mode,
                 onClick = { onSelect(choice.value) }, icon = R.drawable.ic_player_resize)
         }
     }
@@ -229,12 +235,13 @@ internal fun PanelSection(title: String) {
 @Composable
 internal fun PlayerPanelRow(
     label: String,
+    modifier: Modifier = Modifier,
     detail: String? = null,
     selected: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
     @DrawableRes icon: Int? = null,
     tile: Boolean = false,
+    enabled: Boolean = true,
     trailing: @Composable () -> Unit = {
         if (selected && !tile) Icon(Icons.Default.Check, contentDescription = null,
             tint = PlayerColors.primary, modifier = Modifier.size(20.dp))
@@ -243,12 +250,12 @@ internal fun PlayerPanelRow(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
-    val inlineValue = !detail.isNullOrBlank() && detail.length <= 16
     LaunchedEffect(focused) {
         if (focused) bringIntoViewRequester.bringIntoView()
     }
     Surface(
         onClick = onClick,
+        enabled = enabled,
         interactionSource = interaction,
         shape = RoundedCornerShape(13.dp),
         color = when {
@@ -259,7 +266,7 @@ internal fun PlayerPanelRow(
         },
         contentColor = if (selected && tile) PlayerColors.onPrimary else PlayerColors.onSurface,
         border = if (focused) BorderStroke(2.dp, if (selected) Color.White else PlayerColors.primary) else null,
-        modifier = modifier.fillMaxWidth().bringIntoViewRequester(bringIntoViewRequester)
+        modifier = modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.65f).bringIntoViewRequester(bringIntoViewRequester)
             .semantics {
                 this.selected = selected
                 role = Role.Button
@@ -272,24 +279,23 @@ internal fun PlayerPanelRow(
         ) {
             if (icon != null) Icon(painterResource(icon), null, Modifier.size(21.dp),
                 tint = if (focused || selected) PlayerColors.primary else PlayerColors.onSurfaceVariant)
-            Column(Modifier.weight(1f)) {
-                Text(label, style = if (tile) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (tile || selected) FontWeight.Bold else FontWeight.Medium,
-                    modifier = Modifier.fillMaxWidth(), textAlign = if (tile) TextAlign.Center else TextAlign.Start)
-                if (!detail.isNullOrBlank() && !inlineValue) {
-                    Text(
-                        detail,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            val labelStyle = if (tile) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge
+            val weight = if (tile || selected) FontWeight.Bold else FontWeight.Medium
+            if (detail.isNullOrBlank()) {
+                Text(label, style = labelStyle, fontWeight = weight, modifier = Modifier.weight(1f),
+                    textAlign = if (tile) TextAlign.Center else TextAlign.Start)
+            } else {
+                // Keep the label intact when the value needs a second line, especially at large font sizes.
+                val short = detail.length <= 16
+                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
+                    itemVerticalAlignment = Alignment.CenterVertically) {
+                    Text(label, style = labelStyle, fontWeight = weight,
+                        modifier = if (short) Modifier.padding(end = 12.dp) else Modifier.fillMaxWidth())
+                    Text(detail, style = if (short) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                        color = if (short && (selected || detail == "On")) PlayerColors.primary else PlayerColors.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (inlineValue) Text(detail.orEmpty(), style = MaterialTheme.typography.labelLarge,
-                color = if (selected || detail == "On") PlayerColors.primary else PlayerColors.onSurfaceVariant,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(max = 124.dp))
             trailing()
         }
     }
