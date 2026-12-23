@@ -19,6 +19,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.SinglePeriodTimeline
 import com.skianime.app.R
 import com.skianime.app.data.SkipInterval
+import com.skianime.app.isTelevision
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -109,6 +110,28 @@ class RemotePlayerViewTest {
         assertEquals(50_000L, position)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         verify(player).pause()
+    }
+
+    @Test
+    @Config(qualifiers = "land-notouch-dpad")
+    fun remoteOnlyBoxesWithoutLeanbackCanUseTheHeaderAndGamepad() {
+        assertFalse(view.context.isTelevision())
+        val actions = mutableListOf<String>()
+        view.setNavigation(PlayerNavigation("Sub", { actions += "back" }, { actions += "episodes" },
+            onNext = { actions += "next" }, onPrevious = { actions += "previous" }))
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals(R.id.tv_episodes, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_BUTTON_SELECT)
+        press(KeyEvent.KEYCODE_BUTTON_R1)
+        press(KeyEvent.KEYCODE_BUTTON_L1)
+        press(KeyEvent.KEYCODE_BUTTON_R2)
+        assertEquals(60_000L, position)
+        press(KeyEvent.KEYCODE_BUTTON_L2)
+        assertEquals(50_000L, position)
+        press(KeyEvent.KEYCODE_BUTTON_B)
+        assertFalse(view.isControllerFullyVisible)
+        press(KeyEvent.KEYCODE_BUTTON_B)
+        assertEquals(listOf("episodes", "next", "previous", "back"), actions)
     }
 
     @Test

@@ -56,7 +56,7 @@ internal fun PlaybackSpeedSheet(
     description: String = "Saved for this anime"
 ) {
     val focus = remember { FocusRequester() }
-    val tv = LocalDeviceProfile.current.tv
+    val tv = rememberPlayerRemote()
     val choices = remember(selected) { (playbackSpeeds + selected).distinct().sorted().chunked(2) }
     PlayerPanelFrame("Playback speed", onDismiss, focusClose = false) {
         val scroll = androidx.compose.foundation.rememberScrollState()

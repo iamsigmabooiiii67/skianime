@@ -47,7 +47,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skianime.app.R
-import com.skianime.app.ui.theme.LocalDeviceProfile
+
+@Composable
+internal fun Modifier.initialPlayerFocus(): Modifier {
+    if (!rememberPlayerRemote()) return this
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(focus) { focus.requestFocus() }
+    return focusRequester(focus)
+}
 
 @Composable
 internal fun PlayerAction(
@@ -88,7 +95,7 @@ internal fun EpisodeEndCard(
     onCancel: () -> Unit
 ) {
     val focus = remember { FocusRequester() }
-    val tv = LocalDeviceProfile.current.tv
+    val tv = rememberPlayerRemote()
     LaunchedEffect(tv, nextEpisode) { if (tv) focus.requestFocus() }
     val shade = remember {
         Brush.verticalGradient(listOf(Color(0x3807060E), Color(0xB807060E), Color(0xFF07060E)))

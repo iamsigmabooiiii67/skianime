@@ -52,7 +52,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,8 +63,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -114,7 +114,6 @@ import com.skianime.app.data.mediaHttpDataSourceFactory
 import com.skianime.app.data.preferredSubtitle
 import com.skianime.app.isTelevision
 import com.skianime.app.ui.theme.LocalDeviceProfile
-import java.util.Formatter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -127,6 +126,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Formatter
 
 private const val WATCH_SYNC_COMPLETION_FRACTION = 0.9
 
@@ -144,6 +144,7 @@ internal fun PlayerScreen(
     val context = LocalContext.current
     val device = LocalDeviceProfile.current
     val isTv = device.tv
+    val remote = rememberPlayerRemote()
     val activity = context.findActivity() as? MainActivity
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val navigateToEpisode by rememberUpdatedState(onNextEpisode)
@@ -160,8 +161,8 @@ internal fun PlayerScreen(
     val resume = remember(animeId, episode) {
         container.watch.progress(animeId)?.takeIf { it.episode == episode }
     }
-    var playbackPositionMs by remember { mutableStateOf(resume?.positionMs?.coerceAtLeast(0) ?: 0L) }
-    var playbackDurationMs by remember { mutableStateOf(resume?.durationMs ?: 0L) }
+    var playbackPositionMs by remember { mutableLongStateOf(resume?.positionMs?.coerceAtLeast(0) ?: 0L) }
+    var playbackDurationMs by remember { mutableLongStateOf(resume?.durationMs ?: 0L) }
     var pendingEpisode by remember { mutableStateOf<Int?>(null) }
     var leaving by remember { mutableStateOf(false) }
     val switchingEpisode = pendingEpisode != null
@@ -179,7 +180,6 @@ internal fun PlayerScreen(
     val resizeMode = titlePreferences.resizeMode
     val audioOffsetMs = titlePreferences.audioOffsetMs
     var screenLocked by remember(animeId, episode) { mutableStateOf(false) }
-    val unlockFocus = remember(animeId, episode) { FocusRequester() }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showControlsMenu by remember { mutableStateOf(false) }
     var showEpisodeSheet by remember { mutableStateOf(false) }
@@ -265,9 +265,6 @@ internal fun PlayerScreen(
             episodeSwitchError != null -> episodeSwitchError = null
             else -> leavePlayer()
         }
-    }
-    LaunchedEffect(screenLocked) {
-        if (screenLocked && isTv) unlockFocus.requestFocus()
     }
 
     DisposableEffect(lifecycle, activity) {
@@ -545,7 +542,7 @@ internal fun PlayerScreen(
                     style = MaterialTheme.typography.bodyMedium
                 )
                 if (anime != null) {
-                    PlayerAction("Choose source", { showSourceSheet = true }, Modifier.padding(top = 16.dp), R.drawable.ic_player_source)
+                    PlayerAction("Choose source", { showSourceSheet = true }, Modifier.padding(top = 16.dp).initialPlayerFocus(), R.drawable.ic_player_source)
                 }
             }
 
@@ -578,7 +575,7 @@ internal fun PlayerScreen(
                         )
                         Spacer(Modifier.height(20.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PlayerAction("Retry", primary = true,
+                            PlayerAction("Retry", primary = true, modifier = Modifier.initialPlayerFocus(),
                                 onClick = {
                                     failedProviders = emptySet()
                                     if (anime == null) animeAttempt++ else loadAttempt++
@@ -765,9 +762,8 @@ internal fun PlayerScreen(
                         color = Color.White,
                         textAlign = TextAlign.Center
                     )
-                    TextButton(onClick = { pendingEpisode = null; episodeSwitchError = null }) {
-                        Text(if (switchingEpisode) "Cancel" else "Dismiss", color = Color.White)
-                    }
+                    PlayerAction(if (switchingEpisode) "Cancel" else "Dismiss",
+                        { pendingEpisode = null; episodeSwitchError = null }, Modifier.initialPlayerFocus())
                 }
             }
         }
@@ -779,12 +775,12 @@ internal fun PlayerScreen(
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(16.dp)
-                    .focusRequester(unlockFocus)
+                    .initialPlayerFocus()
             )
         }
 
         AnimatedVisibility(
-            visible = (!isTv || !directPlayback || loading || error != null) &&
+            visible = (!remote || !directPlayback || loading || error != null) &&
                 !screenLocked && !panelOpen && (context.findActivity() as? MainActivity)?.pipMode != true &&
                 !ended && !switchingEpisode && episodeSwitchError == null && (controlsVisible || sources?.kind == PlaybackKind.EMBED),
             enter = if (device.compact) EnterTransition.None else fadeIn(tween(160)),
@@ -976,9 +972,9 @@ internal fun OfflinePlayerScreen(
     val entry = downloads.firstOrNull { it.id == downloadId }
     val source = entry?.takeIf { it.state == com.skianime.app.data.DownloadState.COMPLETE }?.source
     var playbackPositionMs by remember(downloadId) {
-        mutableStateOf(entry?.let { container.watch.resumePosition(it.anime.id, it.episode) } ?: 0L)
+        mutableLongStateOf(entry?.let { container.watch.resumePosition(it.anime.id, it.episode) } ?: 0L)
     }
-    var playbackDurationMs by remember(downloadId) { mutableStateOf(0L) }
+    var playbackDurationMs by remember(downloadId) { mutableLongStateOf(0L) }
     var playbackError by remember(downloadId) { mutableStateOf<String?>(null) }
     var episodeSwitchError by remember(downloadId) { mutableStateOf<String?>(null) }
     var switchingEpisode by remember(downloadId) { mutableStateOf(false) }
@@ -992,7 +988,7 @@ internal fun OfflinePlayerScreen(
     val offlineAvailability = remember(offlineContext, entry?.anime?.id, availabilityAttempt) {
         OfflineAvailabilityCache { media -> isOfflineEpisodeAvailable(offlineContext, media) }
     }
-    val unlockFocus = remember(downloadId) { FocusRequester() }
+    val remote = rememberPlayerRemote()
     LaunchedEffect(downloadId, entry?.anime?.id, entry?.episode) {
         val current = entry ?: return@LaunchedEffect
         playbackPositionMs = container.watch.resumePosition(current.anime.id, current.episode)
@@ -1007,9 +1003,6 @@ internal fun OfflinePlayerScreen(
     BackHandler(enabled = switchingEpisode || episodeSwitchError != null) {
         switchJob?.cancel()
         episodeSwitchError = null
-    }
-    LaunchedEffect(screenLocked) {
-        if (screenLocked && context.isTelevision()) unlockFocus.requestFocus()
     }
 
     fun switchToDownload(
@@ -1076,16 +1069,15 @@ internal fun OfflinePlayerScreen(
                         textAlign = TextAlign.Center
                     )
                     if (entry != null && source != null) {
-                        TextButton(onClick = {
+                        PlayerAction(if (playbackError != null) "Retry playback" else "Check again", onClick = {
                             localMediaAvailable = null
                             playbackError = null
                             availabilityAttempt++
-                        }) {
-                            Text(if (playbackError != null) "Retry playback" else "Check again", color = Color.White)
-                        }
+                        }, modifier = Modifier.padding(top = 16.dp).initialPlayerFocus(), primary = true)
                     }
                 }
-                PlayerAction("Back", onBack, Modifier.padding(top = 16.dp))
+                PlayerAction("Back", onBack, Modifier.padding(top = 16.dp)
+                    .then(if (source == null || localMediaAvailable == null) Modifier.initialPlayerFocus() else Modifier))
             }
         } else {
             var subtitles by remember(source) { mutableStateOf(source.subtitles) }
@@ -1327,7 +1319,7 @@ internal fun OfflinePlayerScreen(
                     label = "Unlock", icon = R.drawable.ic_player_lock, onClick = { screenLocked = false },
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .focusRequester(unlockFocus)
+                        .initialPlayerFocus()
                         .statusBarsPadding()
                         .padding(16.dp)
                 )
@@ -1349,14 +1341,13 @@ internal fun OfflinePlayerScreen(
                             color = Color.White,
                             textAlign = TextAlign.Center
                         )
-                        TextButton(onClick = { switchJob?.cancel(); episodeSwitchError = null }) {
-                            Text(if (switchingEpisode) "Cancel" else "Dismiss", color = Color.White)
-                        }
+                        PlayerAction(if (switchingEpisode) "Cancel" else "Dismiss",
+                            { switchJob?.cancel(); episodeSwitchError = null }, Modifier.initialPlayerFocus())
                     }
                 }
             }
             AnimatedVisibility(
-                visible = !device.tv && controlsVisible && !panelOpen && !screenLocked && !ended && !switchingEpisode && episodeSwitchError == null &&
+                visible = !remote && controlsVisible && !panelOpen && !screenLocked && !ended && !switchingEpisode && episodeSwitchError == null &&
                     (LocalContext.current.findActivity() as? MainActivity)?.pipMode != true,
                 enter = if (device.compact) EnterTransition.None else fadeIn(tween(160)),
                 exit = if (device.compact) ExitTransition.None else fadeOut(tween(120)),
@@ -1475,6 +1466,7 @@ internal fun VideoPlayer(
     val activity = context.findActivity() as? MainActivity
     val inPip = activity?.pipMode == true
     val device = LocalDeviceProfile.current
+    val remote = rememberPlayerRemote()
     val subtitlePreferences by appContainer.settings.subtitles.collectAsStateWithLifecycle()
     val textOffsetUs = remember { AtomicLong(subtitlePreferences.offsetMs * 1000L) }
     val audioSyncOffset = remember { AtomicInteger(audioOffsetMs) }
@@ -1487,7 +1479,7 @@ internal fun VideoPlayer(
             }.getOrDefault(0.5f)
     }
     val savedWindowBrightness = remember(activity) { activity?.window?.attributes?.screenBrightness ?: -1f }
-    var gestureBrightness by remember(activity) { mutableStateOf(initialBrightness) }
+    var gestureBrightness by remember(activity) { mutableFloatStateOf(initialBrightness) }
     val rendererFactory = remember(seekIntervalSeconds, activity) {
         SubtitleRenderers(context, textOffsetUs, audioSyncOffset).apply {
             setEnableDecoderFallback(true)
@@ -1541,6 +1533,11 @@ internal fun VideoPlayer(
     val currentControlsLocked by rememberUpdatedState(controlsLocked)
     val currentInPip by rememberUpdatedState(inPip)
     val currentSleepTimer by rememberUpdatedState(sleepTimer)
+
+    // Modern Android TV can send Back through the activity dispatcher instead of a key event.
+    BackHandler(enabled = remote && playbackActive && nativeControlsVisible && !touchLocked && !controlsLocked && !inPip) {
+        nativeView?.hideController()
+    }
 
     val listener = remember(owner) {
         PlaybackEventListener(
@@ -1833,7 +1830,7 @@ internal fun VideoPlayer(
                     controllerHideOnTouch = true
                     setControllerVisibilityListener(
                         PlayerView.ControllerVisibilityListener { visibility ->
-                            if (device.tv && visibility != View.VISIBLE && useController && owner.isActive &&
+                            if (remote && visibility != View.VISIBLE && useController && owner.isActive &&
                                 !currentTouchLocked && !currentControlsLocked && !currentInPip) requestFocus()
                             val visible = visibility == View.VISIBLE && isControllerFullyVisible &&
                                 owner.isActive && !currentTouchLocked && !currentInPip
@@ -1848,7 +1845,7 @@ internal fun VideoPlayer(
                 val view = frame.playerView
                 if (touchLocked || controlsLocked || inPip || !playbackActive) nativeGestures?.cancel()
                 owner.setInputLocked(touchLocked)
-                view.setControllerAnimationEnabled(!inPip && !device.tv && !device.compact)
+                view.setControllerAnimationEnabled(!inPip && !remote && !device.compact)
                 view.setNavigation(navigation)
                 frame.bind(exoPlayer, touchLocked, controlsLocked, inPip, playbackActive)
                 view.applyCaptionStyle(subtitlePreferences.scale, subtitlePreferences.background)
@@ -1906,7 +1903,7 @@ internal fun VideoPlayer(
         }
 
         activeSkip?.takeUnless {
-            device.tv || inPip || touchLocked || controlsLocked || !playbackActive || nativeControlsVisible
+            remote || inPip || touchLocked || controlsLocked || !playbackActive || nativeControlsVisible
         }?.let { interval ->
             val skipKey = "${interval.type}:${interval.startSeconds}"
             if (skipKey !in skippedSegments) {
@@ -2150,7 +2147,7 @@ private fun SourceRow(status: SourceStatus, playing: Boolean, onClick: () -> Uni
 }
 
 @Composable
-private fun SubtitleSheet(
+internal fun SubtitleSheet(
     subtitles: List<Subtitle>,
     selected: Subtitle?,
     subtitleType: SubtitleType,

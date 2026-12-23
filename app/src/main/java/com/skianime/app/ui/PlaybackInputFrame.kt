@@ -47,7 +47,7 @@ internal class PlaybackInputFrame(context: Context) : FrameLayout(context) {
         }
         inputLocked = locked
         playerView.useController = active && !inPip && !screenLocked
-        playerView.setControlsLocked((controlsLocked || screenLocked) && !inPip)
+        playerView.setControlsLocked((controlsLocked || screenLocked) && !inPip, returnToVideo = screenLocked)
         if (restoringInput) playerView.restoreRemoteInput()
         playerView.importantForAccessibility = if (inputLocked) {
             IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

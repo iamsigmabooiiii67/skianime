@@ -11,6 +11,9 @@
     <string name="playback_speed">Playback speed, %1$s</string>
     <string name="player_brand" translatable="false">ski<font color="#FF85A9">anime</font></string>
     <string name="player_back">Back</string>
+    <string name="player_play">Play</string>
+    <string name="player_rewind">Rewind</string>
+    <string name="player_forward">Fast forward</string>
     <string name="player_previous">Previous episode</string>
     <string name="player_next">Next episode</string>
     <string name="player_episodes">Episodes</string>

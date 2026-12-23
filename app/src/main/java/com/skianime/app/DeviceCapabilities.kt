@@ -12,6 +12,11 @@ internal fun Context.isTelevision(): Boolean =
         packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
         packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
 
+// Some set-top boxes report a normal Android UI but only have a directional remote.
+internal fun Context.usesPlayerRemote(): Boolean = isTelevision() || with(resources.configuration) {
+    touchscreen == Configuration.TOUCHSCREEN_NOTOUCH && navigation == Configuration.NAVIGATION_DPAD
+}
+
 internal data class DeviceProfile(val tv: Boolean, val process64Bit: Boolean, val lowRam: Boolean) {
     val compact = lowRam || (tv && !process64Bit)
     val constrained = tv || !process64Bit || lowRam

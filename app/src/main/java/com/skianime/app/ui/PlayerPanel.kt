@@ -52,7 +52,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -70,7 +69,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.skianime.app.R
 import com.skianime.app.data.PlayerTitlePreferences
-import com.skianime.app.isTelevision
 
 internal val PlayerColors = darkColorScheme(
     primary = Color(0xFFFF85A9),
@@ -108,8 +106,7 @@ internal fun PlayerPanelFrame(
 ) {
     val closeFocus = remember { FocusRequester() }
     var closeFocused by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val isTv = remember(context) { context.isTelevision() }
+    val isTv = rememberPlayerRemote()
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)

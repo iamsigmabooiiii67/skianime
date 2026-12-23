@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skianime.app.R
+import com.skianime.app.usesPlayerRemote
 
 internal enum class PlayerResizeMode(val label: String, val value: Int) {
     FIT("Fit", 0),
@@ -67,6 +69,12 @@ internal class PlayerNavigation(
     val onNext: (() -> Unit)? = null,
     val onAudio: (() -> Unit)? = null
 )
+
+@Composable
+internal fun rememberPlayerRemote(): Boolean {
+    val context = LocalContext.current
+    return remember(context) { context.usesPlayerRemote() }
+}
 
 @Composable
 internal fun PlayerHeader(

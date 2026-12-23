@@ -148,7 +148,7 @@
                 android:layout_width="@dimen/player_play_size"
                 android:layout_height="@dimen/player_play_size"
                 android:background="@drawable/player_play_background"
-                android:contentDescription="@string/exo_controls_play_description"
+                android:contentDescription="@string/player_play"
                 android:nextFocusRight="@id/exo_rew"
                 android:padding="10dp"
                 android:tint="@color/player_ink" />
@@ -161,7 +161,7 @@
                     android:id="@id/exo_rew"
                     style="@style/PlayerControl"
                     android:src="@drawable/ic_player_rewind"
-                    android:contentDescription="@string/exo_controls_rewind_description"
+                    android:contentDescription="@string/player_rewind"
                     android:nextFocusLeft="@id/exo_play_pause"
                     android:nextFocusRight="@id/exo_ffwd" />
                 <TextView android:id="@+id/seek_back_amount" style="@style/SeekAmount" />
@@ -175,7 +175,7 @@
                     android:id="@id/exo_ffwd"
                     style="@style/PlayerControl"
                     android:src="@drawable/ic_player_forward"
-                    android:contentDescription="@string/exo_controls_fastforward_description"
+                    android:contentDescription="@string/player_forward"
                     android:nextFocusLeft="@id/exo_rew"
                     android:nextFocusRight="@id/playback_speed" />
                 <TextView android:id="@+id/seek_forward_amount" style="@style/SeekAmount" />

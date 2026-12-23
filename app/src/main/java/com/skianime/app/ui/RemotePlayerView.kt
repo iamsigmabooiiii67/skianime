@@ -19,7 +19,7 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.R as MediaIds
 import com.skianime.app.R
 import com.skianime.app.data.SkipInterval
-import com.skianime.app.isTelevision
+import com.skianime.app.usesPlayerRemote
 
 @OptIn(UnstableApi::class)
 internal class RemotePlayerView @JvmOverloads constructor(
@@ -31,8 +31,8 @@ internal class RemotePlayerView @JvmOverloads constructor(
     var onSpeed: () -> Unit = {}
     var onSeek: (Int) -> Unit = {}
     var onSkipSegment: () -> Boolean = { false }
-    private val isTv = context.isTelevision()
-    private val header = if (isTv) findViewById<ViewStub>(R.id.tv_header_stub).inflate() else null
+    private val remote = context.usesPlayerRemote()
+    private val header = if (remote) findViewById<ViewStub>(R.id.tv_header_stub).inflate() else null
     private val hint = findViewById<TextView>(R.id.player_remote_hint)
     private var navigation: PlayerNavigation? = null
     private val handledKeys = mutableSetOf<Int>()
@@ -57,7 +57,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
     init {
         isFocusable = true
         isFocusableInTouchMode = true
-        setControllerAnimationEnabled(!isTv)
+        setControllerAnimationEnabled(!remote)
         header?.apply {
             visibility = View.GONE
             findViewById<View>(R.id.tv_back).setOnClickListener { navigation?.onBack?.invoke() }
@@ -132,7 +132,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
     }
 
     private fun updateHint() {
-        if (!isTv || navigation == null) return
+        if (!remote || navigation == null) return
         val show = isFocused && shortcutWidth >= 740 * resources.displayMetrics.density * resources.configuration.fontScale
         hint.visibility = if (show) View.VISIBLE else View.INVISIBLE
         if (show) hint.setText(if (skipType == null) R.string.player_remote_hint else R.string.player_remote_skip_hint)
@@ -213,7 +213,8 @@ internal class RemotePlayerView @JvmOverloads constructor(
         button.contentDescription = context.getString(R.string.playback_speed, label)
     }
 
-    fun setControlsLocked(locked: Boolean) {
+    fun setControlsLocked(locked: Boolean, returnToVideo: Boolean = false) {
+        if (locked && returnToVideo) restoreFocus = View.NO_ID
         if (controlsLocked == locked) return
         controlsLocked = locked
         console.visibility = if (locked) View.INVISIBLE else View.VISIBLE
@@ -222,19 +223,24 @@ internal class RemotePlayerView @JvmOverloads constructor(
         if (locked) {
             handledKeys.clear()
             showController()
-        } else if (isTv && useController) {
-            focusControl(if (isFocusableControl(restoreFocus)) restoreFocus else bottomControlId() ?: id)
+        } else if (remote && useController) {
+            if (restoreFocus == View.NO_ID) {
+                showController()
+                requestFocus()
+            } else {
+                focusControl(if (isFocusableControl(restoreFocus)) restoreFocus else bottomControlId() ?: id)
+            }
             restoreFocus = R.id.playback_options
         }
     }
 
     fun restoreRemoteInput() {
-        if (isTv && useController && !controlsLocked && !hasFocus()) requestFocus()
+        if (remote && useController && !controlsLocked && !hasFocus()) requestFocus()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (isTv && useController && !controlsLocked) {
+        if (remote && useController && !controlsLocked) {
             showController()
             descendantFocusability = FOCUS_BEFORE_DESCENDANTS
             requestFocus()
@@ -258,7 +264,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (!isTv) return super.dispatchKeyEvent(event)
+        if (!remote) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_UP && handledKeys.remove(event.keyCode)) return true
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
         if (!handleRemoteKey(event)) return super.dispatchKeyEvent(event)
@@ -273,8 +279,8 @@ internal class RemotePlayerView @JvmOverloads constructor(
         val focus = findFocus()?.takeIf { it.isShown }
         val directControl = focus == null || focus === this || focus === timeBar
         return when (event.keyCode) {
-            KeyEvent.KEYCODE_MEDIA_REWIND -> seek(current, -1, event)
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seek(current, 1, event)
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_BUTTON_L2 -> seek(current, -1, event)
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_BUTTON_R2 -> seek(current, 1, event)
             KeyEvent.KEYCODE_DPAD_LEFT -> if (directControl) seek(current, -1, event) else {
                 focusHorizontally(right = false)
             }
@@ -284,7 +290,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
             KeyEvent.KEYCODE_DPAD_UP -> focusVertically(down = false)
             KeyEvent.KEYCODE_DPAD_DOWN -> focusVertically(down = true)
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (event.repeatCount == 0) {
-                runEpisodeAction(navigation?.onPrevious) || seek(current, -1, event)
+                navigate(navigation?.onPrevious) || seek(current, -1, event)
             } else {
                 true
             }
@@ -294,34 +300,37 @@ internal class RemotePlayerView @JvmOverloads constructor(
 
     private fun handlePlaybackKey(event: KeyEvent, current: Player, directControl: Boolean): Boolean =
         when (event.keyCode) {
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_A -> {
                 activateControl(event, current, directControl)
             }
+            KeyEvent.KEYCODE_BUTTON_START -> activateControl(event, current, directControl = true)
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_CAPTIONS -> {
                 val button = if (event.keyCode == KeyEvent.KEYCODE_MENU) R.id.playback_options else R.id.playback_subtitles
                 showController()
                 event.repeatCount != 0 || (isFocusableControl(button) && findViewById<View>(button).performClick())
             }
-            KeyEvent.KEYCODE_MEDIA_NEXT -> event.repeatCount != 0 || onSkipSegment() || runEpisodeAction(navigation?.onNext)
+            KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_BUTTON_R1 -> {
+                event.repeatCount != 0 || onSkipSegment() || navigate(navigation?.onNext)
+            }
             KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> {
-                event.repeatCount != 0 || runEpisodeAction(navigation?.onNext)
+                event.repeatCount != 0 || navigate(navigation?.onNext)
             }
-            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> {
-                event.repeatCount != 0 || runEpisodeAction(navigation?.onPrevious)
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD, KeyEvent.KEYCODE_BUTTON_L1 -> {
+                event.repeatCount != 0 || navigate(navigation?.onPrevious)
             }
-            KeyEvent.KEYCODE_BUTTON_R1 -> if (event.repeatCount == 0) onSkipSegment() else true
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B -> {
                 val visible = isControllerVisible() || event.keyCode in handledKeys
                 if (visible && event.repeatCount == 0) {
                     hideController()
                     requestFocus()
                 }
-                visible
+                visible || (event.keyCode == KeyEvent.KEYCODE_BUTTON_B && navigate(navigation?.onBack))
             }
             else -> false
         }
 
-    private fun runEpisodeAction(action: (() -> Unit)?): Boolean {
+    private fun navigate(action: (() -> Unit)?): Boolean {
         if (action == null) return false
         action()
         return true
@@ -356,6 +365,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
         val focused = findFocus()?.takeIf { it.isShown }?.id ?: id
         val fromHeader = focused in topRow
         val fromAction = focused in bottomRow
+        if (focused == id) lastHeader = R.id.tv_episodes
         if (fromHeader) lastHeader = focused
         if (fromAction) lastAction = focused
         val target = when {

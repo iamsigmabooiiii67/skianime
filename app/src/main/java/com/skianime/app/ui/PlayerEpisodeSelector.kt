@@ -15,10 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.skianime.app.R
-import com.skianime.app.isTelevision
 
 @Composable
 internal fun PlayerEpisodeSelector(
@@ -30,7 +28,7 @@ internal fun PlayerEpisodeSelector(
     val numbers = remember(episodes) { episodes.distinct().sorted() }
     val search = numbers.binarySearch(current)
     val start = if (search >= 0) search else (-search - 1).coerceIn(0, (numbers.size - 1).coerceAtLeast(0))
-    val isTv = LocalContext.current.isTelevision()
+    val isTv = rememberPlayerRemote()
     PlayerPanelFrame("Episodes", onDismiss, focusClose = numbers.isEmpty()) {
         if (numbers.isEmpty()) {
             Text("No episodes available")
