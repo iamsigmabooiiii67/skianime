@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,11 +38,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -53,38 +56,35 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.skianime.app.data.Anime
+import com.skianime.app.ui.theme.LocalDeviceProfile
 import java.util.Locale
 
 @Composable
 fun AnimeCard(anime: Anime, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
-    val scale by animateFloatAsState(
-        targetValue = when {
-            pressed -> 0.96f
-
-            // Remote and keyboard users need to see where they are.
-            focused -> 1.06f
-
-            else -> 1f
-        },
-        animationSpec = tween(120),
-        label = "card-press"
-    )
+    val animated = if (LocalDeviceProfile.current.constrained) modifier else {
+        val pressed by interaction.collectIsPressedAsState()
+        val scale by animateFloatAsState(
+            targetValue = when {
+                pressed -> 0.96f
+                focused -> 1.04f
+                else -> 1f
+            },
+            animationSpec = tween(120), label = "card-press"
+        )
+        modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+    }
 
     Card(
         onClick = onClick,
         interactionSource = interaction,
         border = if (focused) {
-            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            BorderStroke(3.dp, MaterialTheme.colorScheme.primary)
         } else {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         },
-        modifier = modifier.graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        },
+        modifier = animated,
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -97,7 +97,7 @@ fun AnimeCard(anime: Anime, onClick: () -> Unit, modifier: Modifier = Modifier) 
         ) {
             AsyncImage(
                 model = anime.cover,
-                contentDescription = anime.displayTitle,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
@@ -161,7 +161,7 @@ fun AnimeGrid(
     animes: List<Anime>,
     onOpen: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    header: (@Composable () -> Unit)? = null
+    header: LazyGridScope.() -> Unit = {}
 ) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(gridCellWidth()),
@@ -170,13 +170,15 @@ fun AnimeGrid(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        if (header != null) {
-            item(span = { GridItemSpan(maxLineSpan) }) { header() }
-        }
-        items(animes, key = { it.id }) { anime ->
+        header()
+        items(animes, key = { it.id }, contentType = { "poster" }) { anime ->
             AnimeCard(anime = anime, onClick = { onOpen(anime.id) })
         }
     }
+}
+
+internal fun LazyGridScope.shelf(key: String, content: @Composable () -> Unit) {
+    item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { content() }
 }
 
 @Composable
@@ -188,6 +190,13 @@ fun LoadingBox(modifier: Modifier = Modifier) {
 
 @Composable
 fun AnimeGridSkeleton(count: Int = 10, modifier: Modifier = Modifier) {
+    val alpha = if (LocalDeviceProfile.current.constrained) null else {
+        val transition = rememberInfiniteTransition(label = "skeleton")
+        transition.animateFloat(
+            initialValue = 0.35f, targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "shimmer"
+        )
+    }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(gridCellWidth()),
         modifier = modifier.fillMaxSize(),
@@ -195,27 +204,20 @@ fun AnimeGridSkeleton(count: Int = 10, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        items(count) { AnimeCardSkeleton() }
+        items(count) { AnimeCardSkeleton(alpha) }
     }
 }
 
 @Composable
-private fun AnimeCardSkeleton() {
-    val transition = rememberInfiniteTransition(label = "skeleton")
-    val alpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.75f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "shimmer"
-    )
-    val color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)
+private fun AnimeCardSkeleton(alpha: State<Float>?) {
+    val color = MaterialTheme.colorScheme.surfaceVariant
 
     Box(
         Modifier
             .fillMaxWidth()
             .aspectRatio(2f / 3f)
             .clip(RoundedCornerShape(16.dp))
-            .background(color)
+            .drawBehind { drawRect(color.copy(alpha = alpha?.value ?: 0.55f)) }
     )
 }
 

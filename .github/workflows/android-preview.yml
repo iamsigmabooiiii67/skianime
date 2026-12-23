@@ -17,6 +17,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  tv-player:
+    name: Play video on 32-bit Android TV
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Prepare emulator and compile test APKs
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          target: android-tv
+          arch: x86
+          profile: tv_720p
+          cores: 2
+          ram-size: 1536M
+          disable-animations: true
+          enable-hw-keyboard: true
+          script: |
+            adb shell getprop ro.product.cpu.abilist
+            bash scripts/check-ui.sh -Pandroid.testInstrumentationRunnerArguments.expectTv32=true -Pandroid.testInstrumentationRunnerArguments.class=com.skianime.app.ui.PlayerPanelTest
+      - name: Upload TV playback checks
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: tv-player-checks
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+            player-ui-screenshots/
+          if-no-files-found: ignore
+
   build:
     name: Build and verify APK
     runs-on: ubuntu-latest

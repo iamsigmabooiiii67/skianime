@@ -33,20 +33,26 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import com.skianime.app.AppContainer
 import com.skianime.app.ui.theme.LocalDeviceProfile
 import kotlinx.coroutines.delay
 
 internal val playbackSpeeds = listOf(0.5f, 0.75f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f)
 
 @Composable
-internal fun PlaybackSpeedSheet(selected: Float, onSelect: (Float) -> Unit, onDismiss: () -> Unit) {
+internal fun PlaybackSpeedSheet(
+    selected: Float,
+    onSelect: (Float) -> Unit,
+    onDismiss: () -> Unit,
+    description: String = "Saved for this anime"
+) {
     val focus = remember { FocusRequester() }
     val tv = LocalDeviceProfile.current.tv
     val choices = remember(selected) { (playbackSpeeds + selected).distinct().sorted().chunked(2) }
     PlayerPanelFrame("Playback speed", onDismiss, focusClose = false) {
         val scroll = androidx.compose.foundation.rememberScrollState()
         Column(Modifier.weight(1f).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Saved for this anime", color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall)
             choices.forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -63,6 +69,24 @@ internal fun PlaybackSpeedSheet(selected: Float, onSelect: (Float) -> Unit, onDi
             }
         }
         LaunchedEffect(tv) { if (tv) focus.requestFocus() }
+    }
+}
+
+@Composable
+internal fun AutoplayRows(container: AppContainer, autoplay: Boolean, stop: Boolean, countdown: Int) {
+    val enabled = autoplay && !stop
+    PlayerPanelRow("Autoplay next episode", if (enabled) "On" else "Off", selected = enabled, onClick = {
+        if (!enabled) container.settings.setStopAtEpisodeEnd(false)
+        container.settings.setAutoplayNextEpisode(!enabled)
+    })
+    PlayerPanelRow("Stop at episode end", if (stop) "On" else "Off", selected = stop, onClick = {
+        container.settings.setStopAtEpisodeEnd(!stop)
+    })
+    if (enabled) {
+        val choices = listOf(3, 5, 10, 15, 30)
+        PlayerPanelRow("Autoplay countdown", "${countdown}s", onClick = {
+            container.settings.setAutoplayCountdownSeconds(choices[(choices.indexOf(countdown) + 1) % choices.size])
+        })
     }
 }
 

@@ -3,7 +3,10 @@ package com.skianime.app.ui
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,8 +61,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -69,13 +70,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.skianime.app.AppContainer
-import com.skianime.app.isTelevision
+import com.skianime.app.R
+import com.skianime.app.ui.theme.LocalDeviceProfile
 import com.skianime.app.data.Anime
 import com.skianime.app.data.AudioPreference
 import com.skianime.app.data.DownloadChoice
@@ -84,9 +87,9 @@ import com.skianime.app.data.Episode
 import com.skianime.app.data.LibraryEntry
 import com.skianime.app.data.TrackService
 import com.skianime.app.data.TrackStatus
+import com.skianime.app.data.withKnownEpisodeNumbers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.first
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,6 +125,7 @@ fun DetailScreen(
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val device = LocalDeviceProfile.current
     val audioPreference by container.settings.audioPreference.collectAsStateWithLifecycle()
     val anilistToken by container.settings.anilistToken.collectAsStateWithLifecycle()
     val malToken by container.settings.malToken.collectAsStateWithLifecycle()
@@ -173,8 +177,13 @@ fun DetailScreen(
 
     LaunchedEffect(anime?.id, attempt) {
         val current = anime ?: return@LaunchedEffect
-        epLoading = true
         epError = null
+        episodes = withKnownEpisodeNumbers(current, emptyList())
+        if (device.compact && episodes.isNotEmpty() && current.status == "FINISHED") {
+            epLoading = false
+            return@LaunchedEffect
+        }
+        epLoading = true
         runCatching { container.repo.episodes(current) }
             .onSuccess {
                 episodes = it
@@ -312,7 +321,7 @@ fun DetailScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailContent(
+internal fun DetailContent(
     anime: Anime,
     episodes: List<Episode>,
     epLoading: Boolean,
@@ -331,40 +340,79 @@ private fun DetailContent(
     onLibraryStatus: (TrackStatus?) -> Unit,
     onToggleWatched: (Int) -> Unit
 ) {
-    val tv = LocalContext.current.isTelevision()
-    val requester = remember { FocusRequester() }
-    var restored by remember { mutableStateOf(false) }
-    LaunchedEffect(episodes, epLoading) {
-        if (!tv || restored || epLoading || episodes.isEmpty() || focusedEpisode == 0) return@LaunchedEffect
-        val index = episodes.indexOfFirst { it.number == focusedEpisode }
-        if (index < 0) return@LaunchedEffect
-        restored = true
-        if (listState.layoutInfo.visibleItemsInfo.none { it.key == focusedEpisode }) {
-            listState.scrollToItem(index + 4 + if (epError == null) 0 else 1)
+    val tv = LocalDeviceProfile.current.tv
+    val hasRelated = anime.relations.isNotEmpty() || anime.recommendations.isNotEmpty()
+    var tab by rememberSaveable(anime.id, hasRelated) { mutableIntStateOf(0) }
+    var restoreEpisode by remember(anime.id) { mutableIntStateOf(if (tv && tab == 0) focusedEpisode else 0) }
+    val playFocus = remember { FocusRequester() }
+    val startEpisode = remember(episodes, resumeEpisode, watched) {
+        resumeEpisode?.takeIf { ep -> episodes.any { it.number == ep } }
+            ?: episodes.firstOrNull { it.number !in watched }?.number
+            ?: episodes.firstOrNull()?.number
+    }
+    LaunchedEffect(episodes, restoreEpisode) {
+        if (restoreEpisode == 0) return@LaunchedEffect
+        val index = episodes.indexOfFirst { it.number == restoreEpisode }
+        if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.key == restoreEpisode }) {
+            // All optional content is inside a single header item.
+            listState.scrollToItem(index + 1)
         }
-        try {
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == focusedEpisode } }.first { it }
-            withFrameNanos { }
-        } catch (_: CancellationException) {
-            return@LaunchedEffect
-        } catch (_: IllegalStateException) {
-            return@LaunchedEffect
-        }
-        requester.requestFocus()
     }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
-        item { DetailHeader(anime) }
-
-        item {
-            ExpandableDescription(anime.description)
+        item(key = "header") {
+            DetailHeader(anime)
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val interaction = remember { MutableInteractionSource() }
+                val focused by interaction.collectIsFocusedAsState()
+                val shape = RoundedCornerShape(14.dp)
+                Button(
+                    onClick = { startEpisode?.let(onPlay) }, enabled = startEpisode != null,
+                    interactionSource = interaction, shape = shape,
+                    modifier = Modifier.weight(1f).height(52.dp).focusRequester(playFocus)
+                        .then(if (focused) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, shape) else Modifier)
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(when (startEpisode) {
+                        null -> "Play"
+                        resumeEpisode -> "Resume E$startEpisode"
+                        else -> "Play E$startEpisode"
+                    }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(onClick = onTrack, shape = shape, modifier = Modifier.height(52.dp)) { Text("Add to list") }
+                var focusPlay by rememberSaveable { mutableStateOf(tv && focusedEpisode == 0 && tab == 0) }
+                LaunchedEffect(startEpisode) {
+                    if (focusPlay && startEpisode != null) {
+                        focusPlay = false
+                        playFocus.requestFocus()
+                    }
+                }
+            }
+            FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val labels = if (hasRelated) listOf("Episodes", "Details", "Related") else listOf("Episodes", "Details")
+                labels.forEachIndexed { index, title ->
+                    FilterChip(selected = tab == index, onClick = {
+                        restoreEpisode = 0
+                        tab = index
+                    }, label = { Text(title) })
+                }
+                if (epLoading && tab == 0) CircularProgressIndicator(Modifier.padding(top = 14.dp).size(18.dp), strokeWidth = 2.dp)
+            }
+            if (epError != null && tab == 0) {
+                Text(epError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp))
+            }
         }
 
-        if (anime.relations.isNotEmpty() || anime.recommendations.isNotEmpty()) {
-            item {
+        if (tab == 2 && hasRelated) {
+            item(key = "related") {
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -403,43 +451,11 @@ private fun DetailContent(
                     }
                 }
             }
+            return@LazyColumn
         }
 
-        item {
-            val startEpisode = resumeEpisode
-                ?.takeIf { ep -> episodes.any { it.number == ep } }
-                ?: episodes.firstOrNull()?.number
-                ?: 1
-            val resuming = resumeEpisode != null && resumeEpisode == startEpisode
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = { onPlay(startEpisode) },
-                    enabled = episodes.isNotEmpty(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (resuming) "Resume E$startEpisode" else "Play E$startEpisode",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                OutlinedButton(
-                    onClick = onTrack,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.height(52.dp)
-                ) { Text("Add to list") }
-            }
-        }
-
-        item {
+        if (tab == 1) item(key = "details") {
+            ExpandableDescription(anime.description)
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -470,41 +486,22 @@ private fun DetailContent(
             }
         }
 
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.weight(1f)) {
-                    SectionHeader(
-                        title = "Episodes",
-                        subtitle = if (episodes.isNotEmpty()) "${episodes.size} available" else null
-                    )
-                }
-                if (epLoading) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                }
-            }
-        }
-
-        if (epError != null) {
-            item {
-                Text(
-                    text = epError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-        }
-
-        items(episodes, key = { it.number }) { episode ->
+        if (tab != 0) return@LazyColumn
+        items(episodes, key = { it.number }, contentType = { "episode" }) { episode ->
             val isWatched = episode.number in watched
+            val requester = remember { FocusRequester() }
+            var focused by remember { mutableStateOf(false) }
+            if (episode.number == restoreEpisode) LaunchedEffect(requester) {
+                requester.requestFocus()
+                restoreEpisode = 0
+            }
             Column(Modifier
-                .then(if (tv && episode.number == focusedEpisode) Modifier.focusRequester(requester) else Modifier)
-                .onFocusChanged { if (it.hasFocus) onEpisodeFocused(episode.number) }
+                .background(if (focused) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background)
+                .focusRequester(requester)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.hasFocus) onEpisodeFocused(episode.number)
+                }
                 .clickable { onPlay(episode.number) }) {
                 Row(
                     modifier = Modifier
@@ -515,7 +512,7 @@ private fun DetailContent(
                     if (!episode.image.isNullOrBlank()) {
                         AsyncImage(
                             model = episode.image,
-                            contentDescription = episode.title,
+                            contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .width(64.dp)
@@ -560,15 +557,17 @@ private fun DetailContent(
                                 MaterialTheme.colorScheme.onSurface
                             }
                         )
-                        val detail = buildString {
-                            append("Episode ${episode.number}")
-                            episode.duration?.takeIf { it.isNotBlank() }?.let {
-                                append(" · ")
-                                append(it)
-                            }
-                        }
-                        Text(
-                            text = detail,
+                        val detail = listOfNotNull(
+                            when {
+                                episode.number == resumeEpisode -> "Continue watching"
+                                isWatched -> "Watched"
+                                !episode.title.isNullOrBlank() -> "Episode ${episode.number}"
+                                else -> null
+                            },
+                            episode.duration?.takeIf { it.isNotBlank() }
+                        ).joinToString(" · ")
+                        if (detail.isNotBlank()) Text(
+                            text = detail, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -576,7 +575,7 @@ private fun DetailContent(
                     IconButton(onClick = { onToggleWatched(episode.number) }) {
                         Icon(
                             Icons.Default.Check,
-                            contentDescription = "Toggle watched",
+                            contentDescription = "Mark episode ${episode.number} ${if (isWatched) "unwatched" else "watched"}",
                             tint = if (isWatched) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -585,14 +584,7 @@ private fun DetailContent(
                         )
                     }
                     IconButton(onClick = { onDownload(episode.number) }) {
-                        Text("↓", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (anime.episodes != null) {
-                        Text(
-                            "${episode.number} / ${anime.episodes}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Icon(painterResource(R.drawable.ic_download), contentDescription = "Download episode ${episode.number}")
                     }
                 }
                 HorizontalDivider(
@@ -658,9 +650,9 @@ private fun cleanDescription(raw: String): String = raw.replace(Regex("""<br\s*/
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun DetailHeader(anime: Anime) {
-    // Banner hero: the artwork fades into the page so the poster and title sit on top of it.
+    val compact = LocalDeviceProfile.current.compact
     Box(Modifier.fillMaxWidth()) {
-        AsyncImage(
+        if (!compact) AsyncImage(
             model = anime.banner ?: anime.cover,
             contentDescription = null,
             contentScale = ContentScale.Crop,
@@ -670,7 +662,7 @@ private fun DetailHeader(anime: Anime) {
                 .height(232.dp)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         )
-        Box(
+        if (!compact) Box(
             Modifier
                 .matchParentSize()
                 .background(
@@ -687,7 +679,7 @@ private fun DetailHeader(anime: Anime) {
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Card(
-                modifier = Modifier.width(124.dp),
+                modifier = Modifier.width(if (compact) 100.dp else 124.dp),
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(
                     1.dp,
@@ -696,7 +688,7 @@ private fun DetailHeader(anime: Anime) {
             ) {
                 AsyncImage(
                     model = anime.cover,
-                    contentDescription = anime.displayTitle,
+                    contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()

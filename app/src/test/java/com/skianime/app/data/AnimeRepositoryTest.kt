@@ -39,6 +39,7 @@ class AnimeRepositoryTest {
         server.start()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
+                "/graphql" -> json("""{"data":{"Page":{"media":[{"id":42,"title":{"english":"Test Show"}}]}}}""")
                 "/api/v1/providers" -> json(providerFixture("client-provider-contract.json"))
                 "/anime" -> html(providerFixture("anizone-search.html").replace("Cowboy Bebop", "Test Show").replace("cowboy-bebop", "test-show"))
                 "/anime/test-show" -> html(providerFixture("anizone-episodes.html").replace("cowboy-bebop", "test-show"))
@@ -60,7 +61,7 @@ class AnimeRepositoryTest {
             }
             .build()
         repo = AnimeRepository(
-            AniListApi(client, settings), MalApi(client, settings), AniZoneProvider(client, site),
+            AniListApi(client, settings, "$site/graphql"), MalApi(client, settings), AniZoneProvider(client, site),
             AniLightProvider(client, site, "$site/api"), AnikotoProvider(client),
             AniCrushProvider(client), KickAssAnimeProvider(client), AnvProvider(client),
             OneTwoThreeAnimeProvider(client, server.url("/").toString().removeSuffix("/")),
@@ -71,6 +72,21 @@ class AnimeRepositoryTest {
     @After
     fun tearDown() {
         server.shutdown()
+    }
+
+    @Test
+    fun homeReusesOnlyTheFirstPageUntilExplicitRefresh() = runBlocking {
+        val season = async { repo.seasonal() }
+        val concurrent = async { repo.seasonal() }
+        assertEquals(42, season.await().single().id)
+        assertEquals(season.await(), concurrent.await())
+        repo.seasonal()
+        assertEquals(1, server.requestCount)
+        repo.trending()
+        repo.trending()
+        repo.seasonal(page = 2)
+        repo.seasonal(refresh = true)
+        assertEquals(4, server.requestCount)
     }
 
     @Test

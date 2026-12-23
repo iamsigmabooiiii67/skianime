@@ -6,7 +6,8 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,8 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,6 +52,7 @@ import com.skianime.app.data.ThemeMode
 import com.skianime.app.data.UiStyle
 import com.skianime.app.data.UpdateInfo
 import com.skianime.app.data.readWatchBackup
+import com.skianime.app.ui.theme.LocalDeviceProfile
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -79,7 +81,6 @@ fun SettingsScreen(
     val stopAtEpisodeEnd by container.settings.stopAtEpisodeEnd.collectAsStateWithLifecycle()
     val playerGestures by container.settings.playerGestures.collectAsStateWithLifecycle()
     val downloadFolderUri by container.settings.downloadFolderUri.collectAsStateWithLifecycle()
-    val downloads by container.downloads.entries.collectAsStateWithLifecycle()
     val cacheMb by container.settings.playbackCacheMb.collectAsStateWithLifecycle()
     val cacheStatus by container.playbackCache.status.collectAsStateWithLifecycle()
     val autoDownload by container.settings.autoDownloadNextEpisode.collectAsStateWithLifecycle()
@@ -97,6 +98,9 @@ fun SettingsScreen(
     var crashReport by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val device = LocalDeviceProfile.current
+    val accountEdits = rememberAccountEdits(container)
+    var selectSpeed by remember { mutableStateOf(false) }
 
     val exportBackup = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -169,6 +173,7 @@ fun SettingsScreen(
                     }
                 }
                 .onFailure {
+                    if (it is CancellationException) throw it
                     if (manual) updateStatus = "Update check failed: ${it.message}"
                 }
             updateChecking = false
@@ -180,20 +185,24 @@ fun SettingsScreen(
         crashReport = withContext(Dispatchers.IO) { container.diagnostics.readReport() }
     }
 
+    if (selectSpeed) {
+        PlaybackSpeedSheet(playbackSpeed, onSelect = {
+            container.settings.setPlaybackSpeed(it)
+            selectSpeed = false
+        }, onDismiss = { selectSpeed = false }, description = "Default for titles without a saved speed")
+    }
+
     Scaffold(
-        topBar = { TopAppBar(title = { ScreenTitle("Settings", "Make skianime yours") }) }
+        topBar = { TopAppBar(title = { ScreenTitle("Settings", "Skianime ${BuildConfig.VERSION_NAME}") }) }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+        LazyColumn(
+            modifier = Modifier.padding(padding).fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             crashReport?.let { report ->
-                SettingsSection("Last app exit") {
+                section("Last app exit") {
                     Text(report, style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = {
                         context.getSystemService(ClipboardManager::class.java)
@@ -209,7 +218,7 @@ fun SettingsScreen(
                     }) { Text("Dismiss report") }
                 }
             }
-            SettingsSection("Appearance") {
+            section("Appearance") {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     ThemeMode.entries.forEachIndexed { index, mode ->
                         SegmentedButton(
@@ -234,7 +243,8 @@ fun SettingsScreen(
                     }
                 }
                 Text(
-                    "Glass uses translucent surfaces. Solid keeps the current opaque look.",
+                    if (device.constrained) "${device.label} uses solid surfaces for smoother scrolling."
+                    else "Glass uses translucent surfaces. Solid keeps the background opaque.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -251,7 +261,11 @@ fun SettingsScreen(
                 )
             }
 
-            SettingsSection("Playback") {
+            section("Playback") {
+                if (device.constrained) {
+                    Text("${device.label} · Auto targets up to 720p. Choose a different quality in the player.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     AudioPreference.entries.forEachIndexed { index, preference ->
                         SegmentedButton(
@@ -262,10 +276,13 @@ fun SettingsScreen(
                     }
                 }
                 Text(
-                    "Your preferred audio when available. You can also change it in the player.",
+                    "Preferred audio when available. Change it in the player at any time.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                OutlinedButton(onClick = { selectSpeed = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Default playback speed · ${speedLabel(playbackSpeed)}")
+                }
                 PreferenceSwitch(
                     title = "Skip openings",
                     description = "Use AniSkip timings to skip opening themes automatically.",
@@ -278,11 +295,16 @@ fun SettingsScreen(
                     checked = autoSkipEndings,
                     onCheckedChange = container.settings::setAutoSkipEndings
                 )
+            }
+            section("Next episode") {
                 PreferenceSwitch(
                     title = "Autoplay next episode",
                     description = "Play the next episode after the selected countdown.",
-                    checked = autoplayNextEpisode,
-                    onCheckedChange = container.settings::setAutoplayNextEpisode
+                    checked = autoplayNextEpisode && !stopAtEpisodeEnd,
+                    onCheckedChange = { enabled ->
+                        if (enabled) container.settings.setStopAtEpisodeEnd(false)
+                        container.settings.setAutoplayNextEpisode(enabled)
+                    }
                 )
                 PreferenceSwitch(
                     title = "Stop at episode end",
@@ -290,17 +312,21 @@ fun SettingsScreen(
                     checked = stopAtEpisodeEnd,
                     onCheckedChange = container.settings::setStopAtEpisodeEnd
                 )
+                if (!autoplayNextEpisode || stopAtEpisodeEnd) return@section
                 Text("Autoplay countdown", style = MaterialTheme.typography.labelLarge)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     listOf(3, 5, 10, 15, 30).forEachIndexed { index, seconds ->
                         SegmentedButton(
                             selected = autoplayCountdown == seconds,
                             onClick = { container.settings.setAutoplayCountdownSeconds(seconds) },
-                            shape = SegmentedButtonDefaults.itemShape(index, 5)
+                            shape = SegmentedButtonDefaults.itemShape(index, 5),
+                            icon = {}
                         ) { Text("${seconds}s") }
                     }
                 }
-                Text("Double-tap and remote seek", style = MaterialTheme.typography.labelLarge)
+            }
+            section(if (device.tv) "Remote controls" else "Player controls") {
+                Text(if (device.tv) "Seek interval" else "Double-tap and remote seek", style = MaterialTheme.typography.labelLarge)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     listOf(5, 10, 15, 30).forEachIndexed { index, seconds ->
                         SegmentedButton(
@@ -309,6 +335,11 @@ fun SettingsScreen(
                             shape = SegmentedButtonDefaults.itemShape(index, 4)
                         ) { Text("${seconds}s") }
                     }
+                }
+                if (device.tv) {
+                    Text("Left and right seek. Press down for the timeline, then down again for shortcuts. Menu opens playback settings.",
+                        style = MaterialTheme.typography.bodySmall)
+                    return@section
                 }
                 PreferenceSwitch(
                     title = "Brightness swipe",
@@ -358,21 +389,11 @@ fun SettingsScreen(
                         container.settings.setPlayerGestures(playerGestures.copy(pinchToZoom = it))
                     }
                 )
-                Text("Default playback speed", style = MaterialTheme.typography.labelLarge)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEachIndexed { index, speed ->
-                        SegmentedButton(
-                            selected = playbackSpeed == speed,
-                            onClick = { container.settings.setPlaybackSpeed(speed) },
-                            shape = SegmentedButtonDefaults.itemShape(index, 6)
-                        ) { Text(if (speed == speed.toInt().toFloat()) "${speed.toInt()}x" else "${speed}x") }
-                    }
-                }
             }
 
-            AccountsSection(container)
+            item(key = "Accounts") { AccountsSection(container, accountEdits) }
 
-            SettingsSection("Playback storage") {
+            section("Playback storage") {
                 Text(cacheStatus, style = MaterialTheme.typography.bodySmall)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     listOf(0, 128, 256, 512).forEachIndexed { index, mb ->
@@ -391,7 +412,8 @@ fun SettingsScreen(
                 TextButton(onClick = { container.playbackCache.clear() }) { Text("Clear playback cache") }
             }
 
-            SettingsSection("Downloads") {
+            section("Downloads") {
+                val downloads by container.downloads.entries.collectAsStateWithLifecycle()
                 PreferenceSwitch(
                     title = "Auto-download new episodes",
                     description = "Download the next AniList episode after its alert, using the saved folder, audio and automatic quality.",
@@ -448,7 +470,7 @@ fun SettingsScreen(
                 }
             }
 
-            SettingsSection("Notifications") {
+            section("Notifications") {
                 PreferenceSwitch(
                     title = "New episode alerts",
                     description = "Checks your AniList watching list every 6 hours.",
@@ -460,7 +482,7 @@ fun SettingsScreen(
                 }
             }
 
-            SettingsSection("Updates") {
+            section("Updates") {
                 Text(
                     "Installed version ${BuildConfig.VERSION_NAME}. Updates come from GitHub releases and are installed by Android.",
                     style = MaterialTheme.typography.bodySmall,
@@ -514,6 +536,7 @@ fun SettingsScreen(
                                             updateFile = it
                                             updateStatus = "Downloaded. Tap Install to finish."
                                         }.onFailure {
+                                            if (it is CancellationException) throw it
                                             updateFile = null
                                             updateStatus = "Download failed: ${it.message}"
                                         }
@@ -560,7 +583,7 @@ fun SettingsScreen(
                 }
             }
 
-            SettingsSection("Watch data") {
+            section("Watch data") {
                 Text(
                     "Progress and watched episodes live on this device. Export a backup before " +
                         "uninstalling, then import it after installing again.",
@@ -591,9 +614,6 @@ fun SettingsScreen(
     }
 }
 
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024 * 1024 -> "%.1f GB".format(bytes / (1024.0 * 1024 * 1024))
-    bytes >= 1024L * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
-    bytes >= 1024 -> "%.0f KB".format(bytes / 1024.0)
-    else -> "$bytes B"
+private fun LazyListScope.section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    item(key = title, contentType = "preferences") { SettingsSection(title, content) }
 }

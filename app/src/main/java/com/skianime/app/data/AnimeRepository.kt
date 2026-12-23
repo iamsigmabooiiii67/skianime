@@ -23,9 +23,13 @@ class AnimeRepository(
     private val sourceCache = ConcurrentHashMap<SourceKey, CachedSource>()
     private val animeLocks = ConcurrentHashMap<Int, Mutex>()
     private val episodeLocks = ConcurrentHashMap<Int, Mutex>()
-    suspend fun seasonal(page: Int = 1): List<Anime> = anilist.seasonal(page)
+    private val homeSeason = HomeShelf()
+    private val homeTrending = HomeShelf()
 
-    suspend fun trending(): List<Anime> = anilist.trending()
+    suspend fun seasonal(page: Int = 1, refresh: Boolean = false): List<Anime> =
+        if (page == 1) homeSeason.load(refresh) { anilist.seasonal() } else anilist.seasonal(page)
+
+    suspend fun trending(refresh: Boolean = false): List<Anime> = homeTrending.load(refresh) { anilist.trending() }
 
     suspend fun catalog(
         page: Int,
@@ -422,6 +426,19 @@ private val SOURCE_NAMES = mapOf(
 
 private data class SourceKey(val anime: Int, val episode: Int, val audio: AudioPreference, val provider: String)
 private data class CachedSource(val source: EpisodeSources, val createdAt: Long)
+private class HomeShelf {
+    private val lock = Mutex()
+    private var updatedAt = 0L
+    private var titles: List<Anime> = emptyList()
+
+    suspend fun load(refresh: Boolean, fetch: suspend () -> List<Anime>): List<Anime> = lock.withLock {
+        if (!refresh && titles.isNotEmpty() && System.nanoTime() - updatedAt < 300_000_000_000L) return titles
+        titles = fetch()
+        updatedAt = System.nanoTime()
+        titles
+    }
+}
+
 private data class CachedAnime(val value: Anime, val createdAt: Long)
 private data class CachedEpisodes(val value: List<Episode>, val createdAt: Long)
 private const val ANIME_CACHE_NS = 900_000_000_000L

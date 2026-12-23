@@ -2,14 +2,20 @@ package com.skianime.app.ui
 
 import android.content.pm.ActivityInfo
 import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
@@ -28,6 +34,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.descendants
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
@@ -35,7 +42,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import com.skianime.app.DeviceProfile
 import com.skianime.app.R
+import com.skianime.app.data.Anime
+import com.skianime.app.data.Episode
+import com.skianime.app.data.EpisodeSources
+import com.skianime.app.data.PlaybackKind
+import com.skianime.app.data.SkipInterval
+import com.skianime.app.deviceProfile
+import com.skianime.app.ui.theme.LocalDeviceProfile
+import com.skianime.app.ui.theme.SkianimeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,6 +60,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
 class PlayerPanelTest {
@@ -53,6 +72,146 @@ class PlayerPanelTest {
     fun landscape() {
         rule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         rule.waitForIdle()
+    }
+
+    @Test
+    fun tvRestoresEpisodeFocusWithRelatedTitlesAndMetadataStillLoading() {
+        val episodes = (1..300).map { Episode(it, "test", title = "Story $it") }
+        val anime = Anime(id = 42, titleRomaji = "Evening tide", episodes = 300, recommendations = listOf(Anime(43)))
+        var selected = 0
+        rule.setContent {
+            val input = LocalInputModeManager.current
+            LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
+            CompositionLocalProvider(LocalDeviceProfile provides DeviceProfile(true, false, false)) {
+                DetailContent(
+                    anime, episodes, epLoading = true, epError = null, watched = emptySet(), resumeEpisode = 151,
+                    listState = rememberLazyListState(), focusedEpisode = 151, onEpisodeFocused = {},
+                    onPlay = { selected = it }, onDownload = {}, onTrack = {}, onOpenAnime = {},
+                    libraryEntry = null, onToggleFavorite = {}, onLibraryStatus = {}, onToggleWatched = {}
+                )
+            }
+        }
+        rule.onNodeWithText("Story 151").assertIsDisplayed().assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        rule.runOnIdle { assertEquals(151, selected) }
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun compactProfileRendersPausesChangesSpeedSeeksFinishesAndReplays() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = instrumentation.targetContext.deviceProfile()
+        val tvRun = InstrumentationRegistry.getArguments().getString("expectTv32") == "true"
+        if (tvRun) {
+            assertTrue("Expected Leanback on a 32-bit process, got $device", device.tv && !device.process64Bit)
+            assertTrue(device.compact)
+        }
+        val file = File(instrumentation.targetContext.cacheDir, "episode.mp4")
+        instrumentation.context.assets.open("episode.mp4").use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        }
+        val source = EpisodeSources(file.toURI().toString(), "", emptyList(), emptyList(), PlaybackKind.PROGRESSIVE)
+        val timer = PlaybackSleepTimer()
+        val speed = mutableStateOf(1f)
+        val sheet = mutableStateOf(false)
+        val restart = mutableIntStateOf(0)
+        val starts = AtomicInteger()
+        val ends = AtomicInteger()
+        val failure = AtomicReference<String>()
+        val progress = AtomicLong(-1)
+        val firstFrame = AtomicLong(-1)
+        val start = SystemClock.elapsedRealtime()
+        rule.setContent {
+            SkianimeTheme {
+                CompositionLocalProvider(LocalDeviceProfile provides device) {
+                    Box(Modifier.fillMaxSize()) {
+                        VideoPlayer(
+                            sources = source, selectedSubtitle = null, playbackSpeed = speed.value,
+                            selectedVideoQualityId = null, onVideoQualitiesChanged = {}, relayUrl = "", relayToken = "",
+                            skipIntervals = listOf(SkipInterval("op", 0.0, 8.0)), autoSkipOpenings = false,
+                            autoSkipEndings = false, resumePositionMs = 2_000, restartToken = restart.intValue,
+                            onControlsVisible = {}, onProgress = { position, _ -> progress.set(position) },
+                            onStarted = {
+                                firstFrame.compareAndSet(-1L, SystemClock.elapsedRealtime() - start)
+                                starts.incrementAndGet()
+                            },
+                            onFinished = { ends.incrementAndGet() }, onError = { message, _ -> failure.set(message) },
+                            onPlaybackSpeed = { sheet.value = true }, onPlaybackOptions = {}, onPlaybackSubtitles = {},
+                            offline = true, sleepTimer = timer, seekIntervalSeconds = 5, controlsLocked = sheet.value,
+                            showPlaybackStats = speed.value != 1f, modifier = Modifier.fillMaxSize()
+                        )
+                        PlayerHeader("Evening tide", 12, "Offline  ·  English", "Sub", {}, {}, {}, {}, {})
+                    }
+                    if (sheet.value) PlaybackSpeedSheet(speed.value, { speed.value = it; sheet.value = false }, { sheet.value = false })
+                }
+            }
+        }
+        fun awaitEvent(condition: () -> Boolean) {
+            rule.waitUntil(20_000) { failure.get() != null || condition() }
+            check(failure.get() == null) { "Offline playback failed: ${failure.get()}" }
+        }
+        awaitEvent { starts.get() > 0 }
+        val native = rule.runOnIdle {
+            val root = rule.activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+            root.descendants.filterIsInstance<RemotePlayerView>().single().also {
+                requireNotNull(it.player).pause()
+                it.showController()
+            }
+        }
+        awaitEvent { progress.get() >= 2_000 }
+        screenshot("player-offline-controls.png")
+        rule.runOnIdle { native.findViewById<View>(R.id.playback_speed).performClick() }
+        rule.onNodeWithText("1x").assertIsSelected()
+        screenshot("player-speed.png")
+        rule.onNodeWithText("1.75x").performScrollTo().performClick()
+        rule.runOnIdle {
+            val player = requireNotNull(native.player)
+            assertEquals(1.75f, player.playbackParameters.speed, 0.001f)
+            assertFalse(player.playWhenReady)
+            val before = player.currentPosition
+            if (tvRun) {
+                native.requestFocus()
+                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                    assertTrue(native.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_DPAD_RIGHT)))
+                }
+            } else native.findViewById<View>(androidx.media3.ui.R.id.exo_ffwd).performClick()
+            assertEquals(before + 5_000L, player.currentPosition)
+        }
+        screenshot("player-offline-stats.png")
+        rule.runOnIdle {
+            val player = requireNotNull(native.player)
+            player.seekTo(player.duration - 1_200)
+            player.play()
+        }
+        awaitEvent { ends.get() > 0 }
+        assertEquals(1, starts.get())
+        rule.runOnIdle { restart.intValue++ }
+        awaitEvent { starts.get() == 2 }
+        rule.runOnIdle {
+            val player = requireNotNull(native.player)
+            assertTrue(player.playWhenReady)
+            assertTrue(player.currentPosition < 5_000L)
+            assertEquals(1, ends.get())
+        }
+        val folder = File(instrumentation.targetContext.getExternalFilesDir(null), "player-ui")
+        File(folder, "offline-timing.txt").writeText("$device\nCompose to first frame: ${firstFrame.get()} ms\n")
+    }
+
+    @Test
+    fun cancelAutoplayKeepsReplayAndManualNextAvailable() {
+        val next = AtomicInteger()
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            EpisodeEndOverlay(13, autoplay = true, countdownSeconds = 3, onReplay = {}, onNext = { next.incrementAndGet() })
+        }
+        rule.mainClock.advanceTimeBy(250)
+        rule.onNodeWithText("Cancel autoplay").performClick()
+        rule.mainClock.advanceTimeBy(5_000)
+        rule.mainClock.autoAdvance = true
+        assertEquals(0, next.get())
+        rule.onNodeWithText("Replay").assertIsDisplayed()
+        rule.onNodeWithText("Next episode").performClick()
+        rule.runOnIdle { assertEquals(1, next.get()) }
     }
 
     @Test
@@ -156,6 +315,7 @@ class PlayerPanelTest {
                                 .build()
                         }
                         controllerShowTimeoutMs = 0
+                        setSpeedShortcut(1.25f, true)
                         onSubtitles = { subtitles = true }
                         showController()
                     }

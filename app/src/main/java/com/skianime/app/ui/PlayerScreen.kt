@@ -35,10 +35,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,7 +65,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -117,6 +117,7 @@ import com.skianime.app.isTelevision
 import com.skianime.app.ui.theme.LocalDeviceProfile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -544,7 +545,7 @@ internal fun PlayerScreen(
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
                 ) {
                     Column(
-                        modifier = Modifier.padding(24.dp),
+                        modifier = Modifier.widthIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -570,7 +571,7 @@ internal fun PlayerScreen(
                             if (anime != null) Button(onClick = { showSourceSheet = true }) { Text("Sources") }
                              Button(onClick = ::leavePlayer) { Text("Back") }
                         }
-                        TextButton(onClick = {
+                        if (anime != null) TextButton(onClick = {
                             container.settings.setAudioPreference(
                                 if (audioPreference == AudioPreference.SUB) AudioPreference.DUB else AudioPreference.SUB
                             )
@@ -586,7 +587,7 @@ internal fun PlayerScreen(
                         sources = current,
                         selectedSubtitle = selectedSubtitle,
                         playbackSpeed = titlePreferences.speed,
-                        automaticQuality = titlePreferences.qualityHeight == null,
+                        automaticQuality = selectedHeight == null,
                         onPlaybackSpeed = { if (!screenLocked) showSpeedSheet = true },
                         onPlaying = { playing = it },
                         selectedVideoQualityId = selectedVideoQualityId,
@@ -656,12 +657,14 @@ internal fun PlayerScreen(
                         },
                         onFinished = {
                             if (!ended) {
+                                playing = false
                                 ended = true
                                 anime?.let { media -> markEpisodeFinished(container, media, episode, nextEpisodeNumber()) }
                             }
                         },
                         onError = { message, position ->
                             playing = false
+                            screenLocked = false
                             val safePosition = position.takeIf { it > 0L } ?: playbackPositionMs
                             playbackPositionMs = safePosition
                             anime?.let { container.watch.saveProgress(it, episode, safePosition, playbackDurationMs) }
@@ -742,10 +745,8 @@ internal fun PlayerScreen(
                         color = Color.White,
                         textAlign = TextAlign.Center
                     )
-                    if (episodeSwitchError != null) {
-                        TextButton(onClick = { episodeSwitchError = null }) {
-                            Text("Dismiss", color = Color.White)
-                        }
+                    TextButton(onClick = { pendingEpisode = null; episodeSwitchError = null }) {
+                        Text(if (switchingEpisode) "Cancel" else "Dismiss", color = Color.White)
                     }
                 }
             }
@@ -764,109 +765,33 @@ internal fun PlayerScreen(
 
         AnimatedVisibility(
             visible = !screenLocked && (context.findActivity() as? MainActivity)?.pipMode != true &&
-                !ended && !switchingEpisode && (controlsVisible || sources?.kind == PlaybackKind.EMBED),
+                !ended && !switchingEpisode && episodeSwitchError == null && (controlsVisible || sources?.kind == PlaybackKind.EMBED),
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(150)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(144.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.88f),
-                                    Color.Black.copy(alpha = 0.32f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        onClick = ::leavePlayer,
-                        enabled = !screenLocked,
-                        shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = anime?.displayTitle.orEmpty(),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = buildString {
-                                append("Episode $episode")
-                                val name = container.repo.sourceName(sources?.provider)
-                                if (name.isNotBlank()) append("  ·  $name")
-                            },
-                            color = Color.White.copy(alpha = 0.68f),
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    PlayerEpisodeControls(
-                        episode = episode,
-                        previousAvailable = previousEpisodeNumber() != null,
-                        nextAvailable = nextEpisodeNumber() != null,
-                        onPrevious = { if (!screenLocked) previousEpisodeNumber()?.let(::openEpisode) },
-                        onSelect = { if (!screenLocked) showEpisodeSheet = true },
-                        onNext = { if (!screenLocked) nextEpisodeNumber()?.let(::openEpisode) }
-                    )
-                    val actualAudio = sources?.audio ?: audioPreference
-                    if (sources != null) {
-                        Surface(
-                            onClick = {
-                                container.settings.setAudioPreference(
-                                    if (audioPreference == AudioPreference.DUB) {
-                                        AudioPreference.SUB
-                                    } else {
-                                        AudioPreference.DUB
-                                    }
-                                )
-                            },
-                            enabled = !screenLocked,
-                            shape = RoundedCornerShape(50),
-                            color = Color.White.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
-                        ) {
-                            Text(
-                                text = playbackAudioLabel(
-                                    actualAudio,
-                                    sources?.subtitleType ?: SubtitleType.UNKNOWN,
-                                    subtitles.isNotEmpty(),
-                                    subtitleTracksKnown
-                                ),
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
-                            )
-                        }
-                    }
+            val actualAudio = sources?.audio ?: audioPreference
+            val details = listOfNotNull(
+                container.repo.sourceName(sources?.provider).takeIf { it.isNotBlank() },
+                when {
+                    subtitles.isNotEmpty() -> selectedSubtitle?.label ?: "Subtitles off"
+                    sources?.subtitleType == SubtitleType.HARD -> "Hardsub"
+                    else -> null
                 }
-            }
+            )
+            PlayerHeader(
+                title = anime?.displayTitle.orEmpty(), episode = episode,
+                source = details.joinToString("  ·  "), audio = actualAudio.label.takeIf { sources != null },
+                onBack = { if (!screenLocked) leavePlayer() },
+                onPrevious = previousEpisodeNumber()?.let { number -> { if (!screenLocked) openEpisode(number) } },
+                onNext = nextEpisodeNumber()?.let { number -> { if (!screenLocked) openEpisode(number) } },
+                onEpisodes = { if (!screenLocked && anime != null) showEpisodeSheet = true },
+                onAudio = {
+                    if (!screenLocked) container.settings.setAudioPreference(
+                        if (actualAudio == AudioPreference.DUB) AudioPreference.SUB else AudioPreference.DUB
+                    )
+                }
+            )
         }
     }
 
@@ -900,6 +825,7 @@ internal fun PlayerScreen(
                     onClick = { showControlsMenu = false; showSpeedSheet = true }
                 )
                 SleepTimerRow(sleepTimer)
+                AutoplayRows(container, autoplayNextEpisode, stopAtEpisodeEnd, autoplayCountdown)
             }
             PlayerPanelRow(
                 label = "Episodes",
@@ -1075,6 +1001,7 @@ internal fun OfflinePlayerScreen(
     var playbackError by remember(downloadId) { mutableStateOf<String?>(null) }
     var episodeSwitchError by remember(downloadId) { mutableStateOf<String?>(null) }
     var switchingEpisode by remember(downloadId) { mutableStateOf(false) }
+    var switchJob by remember(downloadId) { mutableStateOf<Job?>(null) }
     var ended by remember(downloadId) { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var screenLocked by remember(downloadId) { mutableStateOf(false) }
@@ -1096,6 +1023,10 @@ internal fun OfflinePlayerScreen(
         localMediaAvailable = source?.let { isOfflineEpisodeAvailable(context, it) } ?: false
     }
     BackHandler(enabled = screenLocked) { screenLocked = false }
+    BackHandler(enabled = switchingEpisode || episodeSwitchError != null) {
+        switchJob?.cancel()
+        episodeSwitchError = null
+    }
     LaunchedEffect(screenLocked) {
         if (screenLocked && context.isTelevision()) unlockFocus.requestFocus()
     }
@@ -1109,7 +1040,7 @@ internal fun OfflinePlayerScreen(
         if (switchingEpisode || screenLocked) return false
         switchingEpisode = true
         episodeSwitchError = null
-        playerScope.launch {
+        switchJob = playerScope.launch {
             try {
                 val target = container.downloads.get(targetId)
                     ?.takeIf {
@@ -1349,26 +1280,7 @@ internal fun OfflinePlayerScreen(
                         }
                     )
                     SleepTimerRow(sleepTimer)
-                    PlayerPanelRow(
-                        "Stop at episode end",
-                        if (stopAtEpisodeEnd) "On" else "Off",
-                        selected = stopAtEpisodeEnd,
-                        onClick = { container.settings.setStopAtEpisodeEnd(!stopAtEpisodeEnd) }
-                    )
-                    PlayerPanelRow(
-                        "Autoplay next episode",
-                        if (autoplayNextEpisode) "On" else "Off",
-                        selected = autoplayNextEpisode,
-                        onClick = { container.settings.setAutoplayNextEpisode(!autoplayNextEpisode) }
-                    )
-                    Text("Autoplay countdown", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(8.dp))
-                    listOf(3, 5, 10, 15, 30).forEach { seconds ->
-                        PlayerPanelRow(
-                            "${seconds}s",
-                            selected = autoplayCountdown == seconds,
-                            onClick = { container.settings.setAutoplayCountdownSeconds(seconds) }
-                        )
-                    }
+                    AutoplayRows(container, autoplayNextEpisode, stopAtEpisodeEnd, autoplayCountdown)
                 }
             }
             if (showSpeed) {
@@ -1479,85 +1391,31 @@ internal fun OfflinePlayerScreen(
                             color = Color.White,
                             textAlign = TextAlign.Center
                         )
-                        if (episodeSwitchError != null) {
-                            TextButton(onClick = { episodeSwitchError = null }) {
-                                Text("Dismiss", color = Color.White)
-                            }
+                        TextButton(onClick = { switchJob?.cancel(); episodeSwitchError = null }) {
+                            Text(if (switchingEpisode) "Cancel" else "Dismiss", color = Color.White)
                         }
                     }
                 }
             }
             AnimatedVisibility(
-                visible = controlsVisible && !screenLocked && !ended && !switchingEpisode &&
+                visible = controlsVisible && !screenLocked && !ended && !switchingEpisode && episodeSwitchError == null &&
                     (LocalContext.current.findActivity() as? MainActivity)?.pipMode != true,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(150)),
                 modifier = Modifier.align(Alignment.TopStart)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
-                        .statusBarsPadding()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        onClick = onBack,
-                        enabled = !screenLocked,
-                        shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            entry.anime.displayTitle,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            "Episode ${entry.episode} · Offline",
-                            color = Color.White.copy(alpha = 0.68f),
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    PlayerEpisodeControls(
-                        episode = entry.episode,
-                        previousAvailable = previousDownload != null,
-                        nextAvailable = nextDownload != null,
-                        onPrevious = { previousDownload?.let { switchToDownload(it.id, saveCurrent = !ended) } },
-                        onSelect = { if (!screenLocked) showEpisodes = true },
-                        onNext = { nextDownload?.let { switchToDownload(it.id, saveCurrent = !ended) } }
-                    )
-                    Surface(
-                        onClick = {
-                            alternateAudioDownload?.let {
-                                switchToDownload(it.id, alternateAudio, saveCurrent = !ended)
-                            }
-                        },
-                        enabled = alternateAudioDownload != null && !screenLocked,
-                        shape = RoundedCornerShape(50),
-                        color = Color.White.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
-                    ) {
-                        Text(
-                            "${entry.audio.label} · ${if (alternateAudioDownload == null) "Offline" else alternateAudio.label}",
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
-                        )
-                    }
-                }
+                PlayerHeader(
+                    title = entry.anime.displayTitle, episode = entry.episode,
+                    source = "Offline" + (selectedSubtitle?.label?.let { "  ·  $it" } ?: ""),
+                    audio = entry.audio.label,
+                    onBack = { if (!screenLocked) onBack() },
+                    onPrevious = previousDownload?.let { download -> { switchToDownload(download.id, saveCurrent = !ended) } },
+                    onNext = nextDownload?.let { download -> { switchToDownload(download.id, saveCurrent = !ended) } },
+                    onEpisodes = { if (!screenLocked) showEpisodes = true },
+                    onAudio = alternateAudioDownload?.let { download -> {
+                        switchToDownload(download.id, alternateAudio, saveCurrent = !ended)
+                    } }
+                )
             }
         }
     }
@@ -1959,13 +1817,12 @@ internal fun VideoPlayer(
         }
     }
 
-    LaunchedEffect(preparationRequest, listener) {
+    LaunchedEffect(preparationRequest, listener, phase) {
         val relayed = mediaRelayUrl(sources.url, sources.pageUrl, relayUrl) != sources.url
-        while (owner.isActive) {
-            delay(2_000)
-            if (owner.items.request !== preparationRequest) continue
-            if (owner.items.terminal) break
+        while (owner.isActive && owner.items.request === preparationRequest && !owner.items.terminal) {
             listener.checkStall(SystemClock.elapsedRealtime(), relayed)
+            if (phase != PlaybackPhase.STARTING && phase != PlaybackPhase.BUFFERING && phase != PlaybackPhase.SEEKING) break
+            delay(2_000)
         }
     }
 

@@ -18,10 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
@@ -35,15 +31,12 @@ import com.skianime.app.data.TrackService
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AccountsSection(container: AppContainer) {
+internal fun AccountsSection(container: AppContainer, edits: AccountEdits) {
     val sessions by container.settings.accounts.sessions.collectAsStateWithLifecycle()
     val connection by container.accounts.state.collectAsStateWithLifecycle()
     val syncEnabled by container.settings.watchSyncEnabled.collectAsStateWithLifecycle()
     val syncStatus by container.watchSync.status.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var manual by remember { mutableStateOf(false) }
-    var launchError by remember { mutableStateOf<String?>(null) }
 
     SettingsSection("Accounts") {
         Text(
@@ -76,7 +69,7 @@ internal fun AccountsSection(container: AppContainer) {
                     Button(
                         enabled = !connection.busy,
                         onClick = {
-                            launchError = null
+                            edits.launchError = null
                             try {
                                 val url = container.accounts.authorizationUrl(service)
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
@@ -85,9 +78,9 @@ internal fun AccountsSection(container: AppContainer) {
                             } catch (_: SecurityException) {
                                 container.accounts.browserUnavailable(service)
                             } catch (_: java.io.IOException) {
-                                launchError = "Could not save the sign-in request. Check device storage and try again."
+                                edits.launchError = "Could not save the sign-in request. Check device storage and try again."
                             } catch (_: java.security.GeneralSecurityException) {
-                                launchError = "Could not access secure account storage. Restart the app and try again."
+                                edits.launchError = "Could not access secure account storage. Restart the app and try again."
                             }
                         }
                     ) { Text(if (session == null) "Connect ${service.label}" else "Reconnect") }
@@ -96,9 +89,9 @@ internal fun AccountsSection(container: AppContainer) {
                             try {
                                 container.accounts.disconnect(service)
                             } catch (_: java.io.IOException) {
-                                launchError = "Could not remove the saved account. Check device storage and try again."
+                                edits.launchError = "Could not remove the saved account. Check device storage and try again."
                             } catch (_: java.security.GeneralSecurityException) {
-                                launchError = "Could not access secure account storage. Restart the app and try again."
+                                edits.launchError = "Could not access secure account storage. Restart the app and try again."
                             }
                         }) { Text("Disconnect") }
                     }
@@ -106,7 +99,7 @@ internal fun AccountsSection(container: AppContainer) {
             }
         }
         if (connection.busy) CircularProgressIndicator()
-        (launchError ?: connection.message)?.let {
+        (edits.launchError ?: connection.message)?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp))
         }
         Text(
@@ -127,20 +120,23 @@ internal fun AccountsSection(container: AppContainer) {
         TextButton(onClick = { container.watchSync.syncNow() }, enabled = syncEnabled && sessions.isNotEmpty()) {
             Text("Sync now")
         }
-        AccountPairing(container)
-        TextButton(onClick = { manual = !manual }) {
-            Text(if (manual) "Hide manual token entry" else "Manual token entry / TV help")
+        AccountPairing(container, edits)
+        TextButton(onClick = {
+            edits.manual = !edits.manual
+            if (!edits.manual) edits.tokens.clear()
+        }) {
+            Text(if (edits.manual) "Hide manual token entry" else "Manual token entry / TV help")
         }
-        if (manual) {
+        if (edits.manual) {
             Text(
                 "Browser sign-in requires a browser on this device. On a TV without one, you can paste an existing personal access token. Manually entered MAL tokens cannot renew automatically.",
                 style = MaterialTheme.typography.bodySmall
             )
             TrackService.entries.forEach { service ->
-                var token by remember(service) { mutableStateOf("") }
+                val token = edits.tokens[service].orEmpty()
                 OutlinedTextField(
                     value = token,
-                    onValueChange = { token = it },
+                    onValueChange = { edits.tokens[service] = it },
                     label = { Text("${service.label} access token") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
@@ -149,10 +145,9 @@ internal fun AccountsSection(container: AppContainer) {
                 TextButton(
                     enabled = !connection.busy && token.isNotBlank(),
                     onClick = {
-                        val input = token
-                        token = ""
-                        launchError = null
-                        scope.launch { container.accounts.importToken(service, input) }
+                        edits.tokens.remove(service)
+                        edits.launchError = null
+                        edits.scope.launch { container.accounts.importToken(service, token) }
                     }
                 ) { Text("Save ${service.label} token") }
             }

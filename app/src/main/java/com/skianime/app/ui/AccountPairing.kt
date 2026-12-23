@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -24,16 +25,31 @@ import com.skianime.app.AppContainer
 import com.skianime.app.data.PairingController
 import com.skianime.app.data.PairingPhase
 import com.skianime.app.data.TrackService
+import kotlinx.coroutines.CoroutineScope
+
+// Keep incomplete sign-ins in memory for the lifetime of Settings, including when the row scrolls off screen.
+internal class AccountEdits(container: AppContainer, val scope: CoroutineScope) {
+    val pairing = PairingController(scope, container.settings.accounts, container.accounts, container.pairing)
+    var code by mutableStateOf("")
+    var services by mutableStateOf(TrackService.entries.toSet())
+    var manual by mutableStateOf(false)
+    var launchError by mutableStateOf<String?>(null)
+    val tokens = mutableStateMapOf<TrackService, String>()
+}
 
 @Composable
-internal fun AccountPairing(container: AppContainer) {
+internal fun rememberAccountEdits(container: AppContainer): AccountEdits {
     val scope = rememberCoroutineScope()
-    val pairing = remember(container) { PairingController(scope, container.settings.accounts, container.accounts, container.pairing) }
+    val edits = remember(container) { AccountEdits(container, scope) }
+    DisposableEffect(edits) { onDispose { edits.pairing.cancel() } }
+    return edits
+}
+
+@Composable
+internal fun AccountPairing(container: AppContainer, edits: AccountEdits) {
+    val pairing = edits.pairing
     val state by pairing.state.collectAsStateWithLifecycle()
     val sessions by container.settings.accounts.sessions.collectAsStateWithLifecycle()
-    var code by remember { mutableStateOf("") }
-    var services by remember { mutableStateOf(TrackService.entries.toSet()) }
-    DisposableEffect(pairing) { onDispose { pairing.cancel() } }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Connect TV with your phone", style = MaterialTheme.typography.titleSmall)
@@ -44,17 +60,18 @@ internal fun AccountPairing(container: AppContainer) {
                     style = MaterialTheme.typography.bodySmall)
                 Button(onClick = { pairing.receive() }) { Text("Receive accounts / create TV code") }
                 if (sessions.isNotEmpty()) {
+                    val services = edits.services
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         sessions.keys.forEach { service ->
                             FilterChip(selected = service in services, onClick = {
-                                services = if (service in services) services - service else services + service
+                                edits.services = if (service in services) services - service else services + service
                             }, label = { Text(service.label) })
                         }
                     }
-                    OutlinedTextField(value = code, onValueChange = { code = it.filter(Char::isDigit).take(8) },
+                    OutlinedTextField(value = edits.code, onValueChange = { edits.code = it.filter(Char::isDigit).take(8) },
                         label = { Text("Eight-digit TV code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Button(enabled = code.length == 8 && (services intersect sessions.keys).isNotEmpty(),
-                        onClick = { pairing.claim(code, services intersect sessions.keys); code = "" }) { Text("Pair with TV") }
+                    Button(enabled = edits.code.length == 8 && (services intersect sessions.keys).isNotEmpty(),
+                        onClick = { pairing.claim(edits.code, services intersect sessions.keys); edits.code = "" }) { Text("Pair with TV") }
                 }
             }
             PairingPhase.CONNECTING -> Text("Connecting...")

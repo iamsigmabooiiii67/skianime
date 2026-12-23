@@ -2,6 +2,8 @@ package com.skianime.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +53,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,9 +63,8 @@ import coil.compose.AsyncImage
 import com.skianime.app.AppContainer
 import com.skianime.app.data.Anime
 import com.skianime.app.data.ContinueEntry
+import com.skianime.app.ui.theme.LocalDeviceProfile
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,7 +87,7 @@ fun HomeScreen(
     LaunchedEffect(attempt) {
         loading = animeList.isEmpty()
         error = null
-        runCatching { container.repo.seasonal() }
+        runCatching { container.repo.seasonal(refresh = attempt > 0) }
             .onSuccess {
                 animeList = it
                 loading = false
@@ -98,7 +102,7 @@ fun HomeScreen(
     }
 
     LaunchedEffect(attempt) {
-        runCatching { container.repo.trending() }
+        runCatching { container.repo.trending(refresh = attempt > 0) }
             .onSuccess { trending = it }
             .onFailure {
                 if (it is CancellationException) throw it
@@ -114,7 +118,7 @@ fun HomeScreen(
                 ),
                 title = { BrandLogo() },
                 actions = {
-                    IconButton(onClick = { attempt++ }) {
+                    IconButton(enabled = !refreshing && !loading, onClick = { refreshing = true; attempt++ }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                     }
                 }
@@ -142,17 +146,16 @@ fun HomeScreen(
                 animes = animeList,
                 onOpen = onOpen,
                 header = {
-                    Column(verticalArrangement = Arrangement.spacedBy(26.dp)) {
-                        if (trending.isNotEmpty()) {
-                            SpotlightCarousel(trending, onOpen)
-                        }
-                        if (continueWatching.isNotEmpty()) {
+                    if (continueWatching.isNotEmpty()) {
+                        shelf("continue") {
                             ContinueWatchingRow(
                                 continueWatching,
                                 onResume = onResume,
                                 onRemove = { container.watch.clearProgress(it) }
                             )
                         }
+                    }
+                    shelf("shortcuts") {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(onClick = onOpenLibrary, modifier = Modifier.weight(1f)) {
                                 Text("Library")
@@ -161,15 +164,19 @@ fun HomeScreen(
                                 Text("Downloads")
                             }
                         }
+                    }
+                    if (trending.isNotEmpty()) {
+                        shelf("trending") { SpotlightCarousel(trending, onOpen) }
+                    }
+                    shelf("season") {
                         when {
-                            loading -> androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                            loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                             error != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Can't refresh the catalog. Your library and downloads are available.")
                                 OutlinedButton(onClick = { attempt++ }) { Text("Retry") }
                             }
                             else -> SectionHeader(
                                 title = "This season",
-                                subtitle = "Popular anime right now",
                                 trailing = "${animeList.size} titles"
                             )
                         }
@@ -187,7 +194,7 @@ private fun ContinueWatchingRow(
     onRemove: (Int) -> Unit
 ) {
     Column {
-        SectionHeader("Continue watching", "Pick up where you left off")
+        SectionHeader("Continue watching")
         LazyRow(
             contentPadding = PaddingValues(top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -201,10 +208,14 @@ private fun ContinueWatchingRow(
 
 @Composable
 private fun ContinueCard(entry: ContinueEntry, onClick: () -> Unit, onRemove: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     Card(
         onClick = onClick,
+        interactionSource = interaction,
+        modifier = Modifier.semantics { onClick(label = "Resume episode ${entry.episode}", action = null) },
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(
+        border = if (focused) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
         ),
@@ -212,10 +223,10 @@ private fun ContinueCard(entry: ContinueEntry, onClick: () -> Unit, onRemove: ()
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         )
     ) {
-        Box(Modifier.width(124.dp).aspectRatio(2f / 3f)) {
+        Box(Modifier.width(148.dp).aspectRatio(0.76f)) {
             AsyncImage(
                 model = entry.cover,
-                contentDescription = entry.title,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
@@ -226,8 +237,9 @@ private fun ContinueCard(entry: ContinueEntry, onClick: () -> Unit, onRemove: ()
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.4f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.92f)
+                            0.32f to Color.Transparent,
+                            0.72f to Color.Black.copy(alpha = 0.76f),
+                            1f to Color.Black.copy(alpha = 0.96f)
                         )
                     )
             )
@@ -239,12 +251,10 @@ private fun ContinueCard(entry: ContinueEntry, onClick: () -> Unit, onRemove: ()
                     .align(Alignment.TopStart)
                     .padding(7.dp)
             ) {
-                Text(
-                    text = "EP ${entry.episode}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                )
+                Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text("Ep. ${entry.episode}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                }
             }
             IconButton(
                 onClick = onRemove,
@@ -255,7 +265,7 @@ private fun ContinueCard(entry: ContinueEntry, onClick: () -> Unit, onRemove: ()
                 Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f)) {
                     Icon(
                         Icons.Default.Close,
-                        contentDescription = "Remove from Continue Watching",
+                        contentDescription = "Remove ${entry.title} from Continue watching",
                         tint = Color.White,
                         modifier = Modifier
                             .padding(6.dp)
@@ -281,7 +291,7 @@ private fun ContinueCard(entry: ContinueEntry, onClick: () -> Unit, onRemove: ()
                 if (entry.durationMs > 0) {
                     val remaining = (entry.durationMs - entry.positionMs).coerceAtLeast(0)
                     Text(
-                        text = "${formatContinueTime(entry.positionMs)} / ${formatContinueTime(entry.durationMs)} · ${formatContinueTime(remaining)} left",
+                        text = "${formatContinueTime(remaining)} left",
                         color = Color.White.copy(alpha = 0.85f),
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
@@ -309,31 +319,18 @@ private fun formatContinueTime(ms: Long): String {
 
 @Composable
 private fun SpotlightCarousel(animes: List<Anime>, onOpen: (Int) -> Unit) {
-    val pagerState = rememberPagerState(pageCount = { animes.size })
-
-    LaunchedEffect(pagerState, animes.size) {
-        if (animes.size < 2) return@LaunchedEffect
-        try {
-            while (isActive) {
-                delay(3500)
-                if (!isActive || pagerState.isScrollInProgress) continue
-                val next = (pagerState.currentPage + 1) % animes.size
-                pagerState.animateScrollToPage(next)
-            }
-        } catch (_: CancellationException) {
-            // Home left the composition (tab switch or opening a title).
-        } catch (_: IllegalStateException) {
-            // The pager was disposed while an auto-scroll animation was running.
-        }
-    }
-
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionHeader(
-            title = "Trending now",
-            subtitle = "What everyone is watching",
-            trailing = "Top ${animes.size}"
-        )
+        SectionHeader(title = "Trending now", trailing = "Top ${animes.size}")
+        if (LocalDeviceProfile.current.constrained) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(animes, key = { it.id }) { anime ->
+                    AnimeCard(anime, onClick = { onOpen(anime.id) }, modifier = Modifier.width(140.dp))
+                }
+            }
+            return@Column
+        }
 
+        val pagerState = rememberPagerState(pageCount = { animes.size })
         HorizontalPager(
             state = pagerState,
             pageSpacing = 12.dp,
@@ -376,11 +373,11 @@ private fun SpotlightCard(anime: Anime, rank: Int, onClick: () -> Unit) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 300.dp)
+                .heightIn(min = 240.dp)
         ) {
             AsyncImage(
                 model = anime.banner ?: anime.cover,
-                contentDescription = anime.displayTitle,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .matchParentSize()

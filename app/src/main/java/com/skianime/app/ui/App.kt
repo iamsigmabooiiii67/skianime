@@ -1,6 +1,8 @@
 package com.skianime.app.ui
 
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Row
@@ -19,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -31,7 +32,7 @@ import androidx.navigation.navArgument
 import com.skianime.app.AppContainer
 import com.skianime.app.data.UpdateInfo
 import com.skianime.app.data.playableDownload
-import com.skianime.app.isTelevision
+import com.skianime.app.ui.theme.LocalDeviceProfile
 import com.skianime.app.ui.theme.AppMotion
 
 internal fun isPlaybackRoute(route: String?): Boolean =
@@ -60,12 +61,8 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
     }
 
     val configuration = LocalConfiguration.current
-    val context = LocalContext.current
-    val isTv = remember(context) {
-        context.isTelevision()
-    }
-    // A rail keeps the navigation out of the way on tablets and televisions.
-    val useRail = showBar && (isTv || configuration.screenWidthDp >= 600)
+    val device = LocalDeviceProfile.current
+    val useRail = showBar && (device.tv || configuration.screenWidthDp >= 600)
 
     fun navigateTo(target: String) {
         navController.navigate(target) {
@@ -109,10 +106,8 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                 navController = navController,
                 startDestination = "home",
                 modifier = Modifier.weight(1f),
-                enterTransition = { fadeIn(tween(AppMotion.ScreenEnterMs)) },
-                exitTransition = { fadeOut(tween(AppMotion.ScreenExitMs)) },
-                popEnterTransition = { fadeIn(tween(AppMotion.ScreenEnterMs)) },
-                popExitTransition = { fadeOut(tween(AppMotion.ScreenExitMs)) }
+                enterTransition = { if (device.compact) EnterTransition.None else fadeIn(tween(AppMotion.ScreenEnterMs)) },
+                exitTransition = { if (device.compact) ExitTransition.None else fadeOut(tween(AppMotion.ScreenExitMs)) }
             ) {
                 composable("home") {
                     HomeScreen(

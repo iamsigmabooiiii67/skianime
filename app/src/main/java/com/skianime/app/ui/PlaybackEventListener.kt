@@ -80,8 +80,9 @@ internal class PlaybackEventListener(
         val id = acceptedItem(eventTime) ?: return
         if (state == Player.STATE_READY) validateVideo(id, player.currentTracks, state)
         if (!items.accepts(id)) return
-        val phase = updatePhase(eventTime, state)
-        if (phase == PlaybackPhase.BUFFERING && automaticQuality() && items.reduceQuality(id, eventTime.realtimeMs)) {
+        val previousBuffers = items.health.rebuffers
+        updatePhase(eventTime, state)
+        if (items.health.rebuffers > previousBuffers && automaticQuality() && items.reduceQuality(id, eventTime.realtimeMs)) {
             onReduceQuality()
         }
         if (state == Player.STATE_ENDED && items.finish(id)) onFinished()

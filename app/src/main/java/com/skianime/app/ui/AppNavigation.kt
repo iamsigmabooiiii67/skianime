@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.skianime.app.R
 import com.skianime.app.data.UiStyle
 import com.skianime.app.ui.theme.AppMotion
+import com.skianime.app.ui.theme.LocalDeviceProfile
 import com.skianime.app.ui.theme.LocalUiStyle
 
 private data class NavigationDestination(val route: String, val label: String, val icon: Int)
@@ -166,29 +167,26 @@ private fun NavigationTile(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val background by animateColorAsState(
-        if (active || focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-        tween(AppMotion.FastMs), label = "navigation-background"
-    )
-    val tint by animateColorAsState(
-        if (active || focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        tween(AppMotion.FastMs), label = "navigation-tint"
-    )
-    val scale by animateFloatAsState(
-        if (pressed) 0.94f else 1f,
-        spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "navigation-press"
-    )
+    val constrained = LocalDeviceProfile.current.constrained
+    val background = if (active || focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent
+    val tint = if (active || focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val animated = if (constrained) modifier else {
+        val pressed by interaction.collectIsPressedAsState()
+        val scale by animateFloatAsState(
+            if (pressed) 0.94f else 1f,
+            spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+            label = "navigation-press"
+        )
+        modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+    }
     Surface(
         onClick = onClick,
         interactionSource = interaction,
         shape = RoundedCornerShape(21.dp),
-        color = background,
-        contentColor = tint,
+        color = if (constrained) background else animateColorAsState(background, tween(AppMotion.FastMs), label = "navigation-background").value,
+        contentColor = if (constrained) tint else animateColorAsState(tint, tween(AppMotion.FastMs), label = "navigation-tint").value,
         border = if (focused) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-        modifier = modifier.heightIn(min = if (compact) 48.dp else 62.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+        modifier = animated.heightIn(min = if (compact) 48.dp else 62.dp)
             .semantics { selected = active; role = Role.Tab }
     ) {
         Column(
