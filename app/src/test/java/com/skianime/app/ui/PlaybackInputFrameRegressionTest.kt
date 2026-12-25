@@ -140,6 +140,38 @@ class PlaybackInputFrameRegressionTest {
     }
 
     @Test
+    fun losingChildFocusFinishesTheHeldKeyAndTheNextPressRestoresInput() {
+        val key = KeyEvent.KEYCODE_DPAD_RIGHT
+        assertTrue(frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key)))
+        frame.isFocusableInTouchMode = true
+        assertTrue(frame.requestFocus())
+        assertFalse(frame.playerView.hasFocus())
+        assertTrue(frame.dispatchKeyEvent(KeyEvent(0, 500, KeyEvent.ACTION_DOWN, key, 1)))
+        assertTrue(frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key)))
+        assertEquals(60_000L, position)
+
+        press(key)
+        assertTrue(frame.playerView.hasFocus())
+        assertEquals(70_000L, position)
+    }
+
+    @Test
+    fun lockConsumesTheReleaseOfHandledBackButLeavesVolumeWithTheSystem() {
+        val back = KeyEvent.KEYCODE_BACK
+        val volume = KeyEvent.KEYCODE_VOLUME_UP
+        frame.playerView.showController()
+        assertFalse(frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, volume)))
+        assertTrue(frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, back)))
+        bind(locked = true)
+        assertTrue(frame.dispatchKeyEvent(KeyEvent(0, 500, KeyEvent.ACTION_DOWN, back, 1)))
+        assertTrue(frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, back)))
+        assertFalse(frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, back)))
+        bind()
+        assertFalse(frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, volume)))
+        assertFalse(frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, back)))
+    }
+
+    @Test
     fun backAndHardwareVolumeCanLeaveThePlayerWithoutReachingItsLockedControls() {
         bind(locked = true)
         assertFalse(frame.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))

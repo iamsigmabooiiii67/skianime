@@ -44,20 +44,40 @@ internal class OfflineAvailabilityCache(private val validate: suspend (EpisodeSo
         recheck: Boolean = false,
         onUpdate: (Set<OfflineDownloadCandidate>) -> Unit = {}
     ): Set<OfflineDownloadCandidate> = scanMutex.withLock {
-        currentCoroutineContext().ensureActive()
-        if (recheck) results.clear() else results.keys.retainAll(candidates.toSet())
-        fun available() = results.filterValues { it }.keys.toSet()
-        onUpdate(available())
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        if (recheck) results.clear() else if (results.isNotEmpty()) results.keys.retainAll(candidates.toSet())
+        val available = mutableSetOf<OfflineDownloadCandidate>()
+        for ((candidate, valid) in results) {
+            context.ensureActive()
+            if (valid) available += candidate
+        }
+        fun publish(): Set<OfflineDownloadCandidate> {
+            val snapshot = available.toSet()
+            context.ensureActive()
+            onUpdate(snapshot)
+            return snapshot
+        }
+        var snapshot = publish()
+        var added = 0
+        var nextUpdate = 1
         for (candidate in candidates) {
-            currentCoroutineContext().ensureActive()
+            context.ensureActive()
             if (candidate in results) continue
             val valid = validate(candidate.source)
-            currentCoroutineContext().ensureActive()
+            context.ensureActive()
             results[candidate] = valid
-            onUpdate(available())
+            if (!valid) continue
+            available += candidate
+            // Publish nearby episodes promptly, then space out full library copies and UI refreshes.
+            if (++added == nextUpdate) {
+                snapshot = publish()
+                nextUpdate = if (added < 4) added + 1 else added * 2
+            }
         }
-        currentCoroutineContext().ensureActive()
-        available()
+        if (available.size != snapshot.size) snapshot = publish()
+        context.ensureActive()
+        snapshot
     }
 
     /** Selection must always read the files again and reject a download replaced during that read. */

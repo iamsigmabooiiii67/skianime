@@ -413,7 +413,7 @@ fun SettingsScreen(
             }
 
             section("Downloads") {
-                val downloads by container.downloads.entries.collectAsStateWithLifecycle()
+                val downloads by container.downloads.inventory.collectAsStateWithLifecycle()
                 PreferenceSwitch(
                     title = "Auto-download new episodes",
                     description = "Download the next AniList episode after its alert, using the saved folder, audio and automatic quality.",

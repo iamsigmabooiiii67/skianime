@@ -32,7 +32,8 @@ internal suspend fun offlineHlsReferences(
     val references = mutableListOf<OfflineHlsReference>()
     var header = false
     var pendingPlaylist: Boolean? = null
-    var pendingRange: String? = null
+    var pendingRange: OfflineByteRange? = null
+    var implicitOffset = false
     var previousRangeUrl: String? = null
     var previousRangeEnd: Long? = null
     var ended = false
@@ -48,14 +49,11 @@ internal suspend fun offlineHlsReferences(
         if (!value.startsWith('#')) {
             val playlist = pendingPlaylist ?: return null
             if (ended) return null
-            val range = pendingRange?.let { text ->
+            val range = pendingRange?.let { parsed ->
                 if (playlist) return null
-                val parsed = offlineHlsByteRange(text) ?: return null
-                val offset = if ('@' in text) parsed.offset else {
-                    if (previousRangeUrl != value) return null
-                    previousRangeEnd ?: return null
-                }
-                OfflineByteRange(offset, parsed.length).takeIf { it.valid } ?: return null
+                if (!implicitOffset) return@let parsed
+                if (previousRangeUrl != value) return null
+                parsed.copy(offset = previousRangeEnd ?: return null).takeIf { it.valid } ?: return null
             }
             references += OfflineHlsReference(value, playlist, range)
             previousRangeUrl = value
@@ -82,8 +80,9 @@ internal suspend fun offlineHlsReferences(
                     pendingPlaylist = true
                 }
                 "#EXT-X-BYTERANGE" -> {
-                    if (pendingRange != null || ended || offlineHlsByteRange(payload) == null) return null
-                    pendingRange = payload
+                    if (pendingRange != null || ended) return null
+                    pendingRange = offlineHlsByteRange(payload) ?: return null
+                    implicitOffset = '@' !in payload
                 }
             }
             if (tag !in attributeTags && !uriAttribute.containsMatchIn(payload)) continue
@@ -136,10 +135,11 @@ internal suspend fun offlineHlsReferences(
         is HlsMediaPlaylist -> {
             if (!parsed.hasEndTag || parsed.segments.isEmpty() || parsed.targetDurationUs <= 0 ||
                 parsed.protectionSchemes != null) return null
-            val seen = references.toMutableSet()
+            val seen by lazy(LazyThreadSafetyMode.NONE) { references.toMutableSet() }
             for (segment in parsed.segments) {
                 currentCoroutineContext().ensureActive()
                 if (segment.hasGapTag) return null
+                if (segment.initializationSegment == null && segment.byteRangeLength <= 0) continue
                 for (part in listOfNotNull(segment.initializationSegment, segment)) {
                     if (part.byteRangeLength <= 0) continue
                     val range = OfflineByteRange(part.byteRangeOffset, part.byteRangeLength)

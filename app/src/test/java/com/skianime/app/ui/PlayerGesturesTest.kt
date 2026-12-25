@@ -49,6 +49,7 @@ class PlayerGesturesTest {
     private var settings = PlayerGestureSettings()
     private var locked = false
     private var position = 50_000L
+    private var seekSeconds = 10
     private var volume = 5
     private var downTime = 0L
     private var toggles = 0
@@ -209,6 +210,108 @@ class PlayerGesturesTest {
     }
 
     @Test
+    fun cancelingTheSecondPressDropsBothTheUnconfirmedTapAndTheHold() {
+        tap()
+        idle(50)
+        touch(MotionEvent.ACTION_DOWN)
+        touch(MotionEvent.ACTION_CANCEL)
+        idle(ViewConfiguration.getLongPressTimeout().toLong() + ViewConfiguration.getDoubleTapTimeout())
+
+        assertEquals(0, toggles)
+        assertTrue(holds.isEmpty())
+        verify(player, never()).seekTo(anyLong())
+        tap()
+        idleTapTimeout()
+        assertEquals(1, toggles)
+    }
+
+    @Test
+    fun holdRequiresTheRightSideAndAnEnabledPreferenceAtTimeout() {
+        val timeout = ViewConfiguration.getLongPressTimeout().toLong()
+        touch(MotionEvent.ACTION_DOWN, 100f)
+        idle(timeout)
+        touch(MotionEvent.ACTION_UP, 100f)
+        touch(MotionEvent.ACTION_DOWN)
+        settings = settings.copy(holdToSpeed = false)
+        idle(timeout)
+        touch(MotionEvent.ACTION_UP)
+        idleTapTimeout()
+
+        assertTrue(holds.isEmpty())
+        assertEquals(0, toggles)
+        doubleTap(750f)
+        assertEquals(60_000L, position)
+    }
+
+    @Test
+    fun returningToTheSwipeOriginClearsThePreviewAndCancelsTheSeek() {
+        touch(MotionEvent.ACTION_DOWN)
+        touch(MotionEvent.ACTION_MOVE, 710f)
+        assertEquals("−position:20000 · position:30000" to -1, feedback.single())
+        idle(ViewConfiguration.getLongPressTimeout().toLong())
+        touch(MotionEvent.ACTION_UP)
+        idleTapTimeout()
+
+        assertEquals("" to 0, feedback.last())
+        assertTrue(holds.isEmpty())
+        assertEquals(0, toggles)
+        verify(player, never()).seekTo(anyLong())
+    }
+
+    @Test
+    fun disablingSwipeSeekDropsThePreviewButLeavesDoubleTapAvailable() {
+        touch(MotionEvent.ACTION_DOWN, 100f)
+        touch(MotionEvent.ACTION_MOVE, 200f)
+        settings = settings.copy(swipeSeek = false)
+        touch(MotionEvent.ACTION_UP, 200f)
+        assertEquals("" to 0, feedback.last())
+        verify(player, never()).seekTo(anyLong())
+
+        doubleTap(100f)
+        assertEquals(40_000L, position)
+        assertEquals("−10s · position:40000" to -1, feedback.last())
+    }
+
+    @Test
+    fun pinchDropsTheSeekPreviewAndLockStopsFurtherScalingUntilANewTouch() {
+        touch(MotionEvent.ACTION_DOWN, 700f)
+        touch(MotionEvent.ACTION_MOVE, 750f)
+        secondPointerDown()
+        assertEquals("" to 0, feedback.last())
+        twoPointers(MotionEvent.ACTION_MOVE, 400f)
+        twoPointers(MotionEvent.ACTION_MOVE, 600f)
+        assertEquals(listOf(PlayerResizeMode.ZOOM.value), resizeModes)
+        locked = true
+        twoPointers(MotionEvent.ACTION_MOVE, 500f)
+        locked = false
+        twoPointers(MotionEvent.ACTION_MOVE, 200f)
+        finishPinch(200f)
+        idleTapTimeout()
+
+        assertEquals(listOf(PlayerResizeMode.ZOOM.value), resizeModes)
+        verify(player, never()).seekTo(anyLong())
+        assertEquals(0, toggles)
+    }
+
+    @Test
+    fun reEnablingPinchDoesNotResumeACanceledGesture() {
+        touch(MotionEvent.ACTION_DOWN)
+        secondPointerDown()
+        twoPointers(MotionEvent.ACTION_MOVE, 400f)
+        settings = settings.copy(pinchToZoom = false)
+        twoPointers(MotionEvent.ACTION_MOVE, 500f)
+        settings = settings.copy(pinchToZoom = true)
+        twoPointers(MotionEvent.ACTION_MOVE, 700f)
+        finishPinch(700f)
+        idle(ViewConfiguration.getLongPressTimeout().toLong() + ViewConfiguration.getDoubleTapTimeout())
+
+        assertTrue(resizeModes.isEmpty())
+        assertTrue(holds.isEmpty())
+        assertEquals(0, toggles)
+        verify(player, never()).seekTo(anyLong())
+    }
+
+    @Test
     fun canceledSwipeNeverSeeksAndClearsItsFeedback() {
         touch(MotionEvent.ACTION_DOWN, 100f)
         touch(MotionEvent.ACTION_MOVE, 300f)
@@ -234,6 +337,7 @@ class PlayerGesturesTest {
 
         assertEquals(120_000L, position)
         verify(player).seekTo(120_000L)
+        assertEquals("+position:70000 · position:120000" to 1, feedback.single())
         assertEquals(0, toggles)
     }
 
@@ -263,6 +367,21 @@ class PlayerGesturesTest {
         assertEquals(2, brightness.size)
         assertEquals(0.5f, brightness.last(), 0f)
         assertEquals(0, toggles)
+    }
+
+    @Test
+    fun disablingVolumeRestoresItsChangeAndStillAllowsBrightness() {
+        touch(MotionEvent.ACTION_DOWN, 900f)
+        touch(MotionEvent.ACTION_MOVE, 900f, 100f)
+        assertEquals(9, volume)
+        settings = settings.copy(volume = false)
+        touch(MotionEvent.ACTION_UP, 900f, 100f)
+        assertEquals(5, volume)
+        assertEquals("" to 0, feedback.last())
+
+        touch(MotionEvent.ACTION_DOWN, 100f)
+        touch(MotionEvent.ACTION_UP, 100f, 100f)
+        assertEquals(0.9f, brightness.single(), 0.0001f)
     }
 
     @Test
@@ -340,6 +459,63 @@ class PlayerGesturesTest {
         assertEquals(40_000L, position)
         verify(player).seekTo(40_000L)
         assertEquals(1, toggles)
+    }
+
+    @Test
+    fun rightDoubleTapUsesTheConfiguredStepAndReportsOnlyTheRemainingTime() {
+        seekSeconds = 30
+        doubleTap(750f)
+        assertEquals("+30s · position:80000" to 1, feedback.single())
+        position = 117_000L
+        doubleTap(750f)
+        assertEquals("+3s · position:120000" to 1, feedback.last())
+        doubleTap(750f)
+
+        verify(player).seekTo(80_000L)
+        verify(player).seekTo(120_000L)
+        assertEquals(2, feedback.size)
+        assertEquals(0, toggles)
+    }
+
+    @Test
+    fun subsecondSeeksAtEitherBoundaryKeepTheirDirectionAndExactTarget() {
+        position = 250L
+        doubleTap(100f)
+        verify(player).seekTo(0L)
+        assertEquals("−<1s · position:0" to -1, feedback.single())
+
+        position = 119_750L
+        touch(MotionEvent.ACTION_DOWN, 100f)
+        touch(MotionEvent.ACTION_MOVE, 200f)
+        assertEquals("+<1s · position:120000" to 1, feedback.last())
+        touch(MotionEvent.ACTION_UP, 200f)
+        verify(player).seekTo(120_000L)
+        assertEquals(0, toggles)
+    }
+
+    @Test
+    fun tapsOnOppositeSidesOfCenterRemainSeparateEvenWithinDoubleTapSlop() {
+        tap(499f)
+        idle(50)
+        tap(501f)
+        idleTapTimeout()
+
+        assertEquals(2, toggles)
+        assertTrue(feedback.isEmpty())
+        verify(player, never()).seekTo(anyLong())
+    }
+
+    @Test
+    fun disabledDoubleTapTogglesOnceAndLeavesSwipeSeekAvailable() {
+        settings = settings.copy(doubleTapSeek = false)
+        doubleTap(750f)
+        assertEquals(1, toggles)
+        assertTrue(feedback.isEmpty())
+        verify(player, never()).seekTo(anyLong())
+
+        touch(MotionEvent.ACTION_DOWN, 100f)
+        touch(MotionEvent.ACTION_UP, 140f)
+        verify(player).seekTo(70_000L)
     }
 
     @Test
@@ -436,7 +612,7 @@ class PlayerGesturesTest {
         isLocked = { locked },
         isTelevision = television,
         enabled = enabled,
-        seekIntervalSeconds = { 10 },
+        seekIntervalSeconds = { seekSeconds },
         resizeMode = { PlayerResizeMode.FIT.value },
         initialBrightness = initialBrightness,
         formatPosition = { "position:$it" },
@@ -456,6 +632,13 @@ class PlayerGesturesTest {
         assertEquals(listOf(true), holds)
     }
 
+    private fun doubleTap(x: Float) {
+        tap(x)
+        idle(50)
+        tap(x)
+        idleTapTimeout()
+    }
+
     private fun tap(x: Float = 750f) {
         touch(MotionEvent.ACTION_DOWN, x)
         touch(MotionEvent.ACTION_UP, x)
@@ -472,16 +655,24 @@ class PlayerGesturesTest {
         }
     }
 
-    private fun secondPointerDown() {
+    private fun secondPointerDown() = twoPointers(
+        MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 200f
+    )
+
+    private fun finishPinch(span: Float) {
+        twoPointers(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), span)
+        touch(MotionEvent.ACTION_UP, 950f - span)
+    }
+
+    private fun twoPointers(action: Int, span: Float) {
         val event = MotionEvent.obtain(
-            downTime, SystemClock.uptimeMillis(),
-            MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2,
+            downTime, SystemClock.uptimeMillis(), action, 2,
             Array(2) { index -> MotionEvent.PointerProperties().apply {
                 id = index
                 toolType = MotionEvent.TOOL_TYPE_FINGER
             } },
             Array(2) { index -> MotionEvent.PointerCoords().apply {
-                x = 750f + index * 200f
+                x = if (index == 0) 950f - span else 950f
                 y = 500f
                 pressure = 1f
                 size = 1f

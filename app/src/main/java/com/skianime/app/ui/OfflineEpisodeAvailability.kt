@@ -105,44 +105,42 @@ private class OfflineEpisodeInspector(
     private val limits: OfflineValidationLimits,
     private val signal: CancellationSignal
 ) {
-    private data class Resource(
-        val identity: String,
-        val playlist: Boolean,
-        val range: OfflineByteRange?,
-        val exactBytes: Int?
-    )
-
     private var checkedResources = 0
     private var playlistBytes = 0
-    private val validated = mutableSetOf<Resource>()
+    private val mediaLengths = mutableMapOf<String, Long>()
+    private val validatedKeys = mutableSetOf<Pair<String, Int>>()
+    private val playlistHeights = mutableMapOf<Uri, Int>()
     private val activePlaylists = mutableSetOf<String>()
 
-    suspend fun inspect(reference: OfflineHlsReference, depth: Int = 0, baseUri: String? = null): Boolean {
+    suspend fun inspect(reference: OfflineHlsReference): Boolean = inspectHeight(reference, 0, null) != null
+
+    // A shared playlist can be reached at different depths. Its deepest child must fit on every path.
+    private suspend fun inspectHeight(reference: OfflineHlsReference, depth: Int, baseUri: String?): Int? {
         currentCoroutineContext().ensureActive()
-        if (depth > limits.maxDepth || ++checkedResources > limits.maxResources) return false
-        val uri = localUri(reference.url, baseUri) ?: return false
+        if (depth > limits.maxDepth || ++checkedResources > limits.maxResources) return null
+        val uri = localUri(reference.url, baseUri) ?: return null
         val playlist = reference.playlist || (reference.exactBytes == null &&
             uri.lastPathSegment?.endsWith(".m3u8", ignoreCase = true) == true)
-        if (playlist && reference.range != null) return false
+        if (!playlist) return if (probe(uri, reference)) 0 else null
+        if (reference.range != null) return null
+        val cachedHeight = playlistHeights[uri]
+        if (cachedHeight != null) return cachedHeight.takeIf { it <= limits.maxDepth - depth }
+        if (depth == limits.maxDepth || checkedResources == limits.maxResources) return null
         val identity = if (uri.scheme == "file") File(requireNotNull(uri.path)).canonicalPath else uri.toString()
-        val resource = Resource(identity, playlist, reference.range, reference.exactBytes)
-        if (playlist && !activePlaylists.add(identity)) return false
+        if (!activePlaylists.add(identity)) return null
         try {
-            if (resource in validated) return true
-            if (playlist) {
-                val contents = readPlaylist(uri) ?: return false
-                val references = offlineHlsReferences(uri, contents, limits.maxResources) ?: return false
-                for (child in references) {
-                    if (!inspect(child, depth + 1, uri.toString())) return false
-                }
-            } else if (!probe(uri, reference)) {
-                return false
+            val contents = readPlaylist(uri) ?: return null
+            val references = offlineHlsReferences(uri, contents, limits.maxResources - checkedResources) ?: return null
+            var height = 0
+            for (child in references) {
+                val childHeight = inspectHeight(child, depth + 1, uri.toString()) ?: return null
+                height = maxOf(height, childHeight + 1)
             }
             currentCoroutineContext().ensureActive()
-            validated += resource
-            return true
+            playlistHeights[uri] = height
+            return height
         } finally {
-            if (playlist) activePlaylists.remove(identity)
+            activePlaylists.remove(identity)
         }
     }
 
@@ -179,16 +177,23 @@ private class OfflineEpisodeInspector(
 
     private suspend fun probe(uri: Uri, reference: OfflineHlsReference): Boolean {
         val coroutineContext = currentCoroutineContext()
+        val identity = uri.toString()
+        val range = reference.range
+        if (range != null && !range.valid) return false
+        val exact = reference.exactBytes
+        if (exact == null) {
+            // A successful probe proves presence even when the provider reports an unknown length.
+            mediaLengths[identity]?.let { return range == null || it >= range.offset + range.length }
+        } else if ((identity to exact) in validatedKeys) return true
         return read(uri) { input, length ->
-            val range = reference.range
             // Unknown provider lengths cannot establish that a byte range is present without a full read.
-            if (range != null && (!range.valid || length == null || length < range.offset + range.length)) {
+            if (range != null && (length == null || length < range.offset + range.length)) {
                 return@read false
             }
-            val exact = reference.exactBytes
             if (exact == null) {
                 val present = input.read() >= 0
                 coroutineContext.ensureActive()
+                if (present) mediaLengths[identity] = length ?: -1L
                 return@read present
             }
             if (length != null && length != exact.toLong()) return@read false
@@ -199,6 +204,7 @@ private class OfflineEpisodeInspector(
                 count++
             }
             coroutineContext.ensureActive()
+            if (count == exact) validatedKeys += identity to exact
             count == exact
         } ?: false
     }

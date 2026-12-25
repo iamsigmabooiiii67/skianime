@@ -169,6 +169,11 @@ class RemotePlayerViewTest {
         assertEquals(2, skipped)
         view.setActiveSkip(null)
         assertEquals(View.GONE, skip.visibility)
+        var next = 0
+        view.setNavigation(PlayerNavigation(null, {}, {}, onNext = { next++ }))
+        press(KeyEvent.KEYCODE_MEDIA_NEXT)
+        assertEquals(1, next)
+        assertEquals(2, skipped)
         assertTrue(view.findViewById<View>(R.id.playback_options).requestFocus())
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertEquals(2, options)
@@ -231,6 +236,52 @@ class RemotePlayerViewTest {
         view.setNavigation(singleEpisode)
         assertEquals(R.id.tv_episodes, view.findFocus()?.id)
         assertEquals(50_000L, position)
+    }
+
+    @Test
+    fun disappearingAudioAndSpeedMoveFocusBeforeAndroidClearsIt() {
+        view.setNavigation(PlayerNavigation("Dub", {}, {}, onAudio = {}))
+        assertTrue(view.findViewById<View>(R.id.tv_audio).requestFocus())
+        view.setNavigation(PlayerNavigation(null, {}, {}))
+        assertEquals(R.id.tv_episodes, view.findFocus()?.id)
+
+        view.setSpeedShortcut(1f, true)
+        assertTrue(view.findViewById<View>(R.id.playback_speed).requestFocus())
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(R.id.playback_speed, view.findFocus()?.id)
+        view.findViewById<View>(R.id.playback_options).isEnabled = false
+        view.setSpeedShortcut(1f, false)
+        assertEquals(R.id.playback_subtitles, view.findFocus()?.id)
+    }
+
+    @Test
+    fun dpadSkipsHiddenParentsAndConsumesActivationOfADisabledButton() {
+        var opened = 0
+        view.onSubtitles = { opened++ }
+        val subtitles = view.findViewById<View>(R.id.playback_subtitles)
+        val forward = view.findViewById<View>(androidx.media3.ui.R.id.exo_ffwd)
+        (forward.parent as View).visibility = View.GONE
+        assertTrue(subtitles.requestFocus())
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(androidx.media3.ui.R.id.exo_rew, view.findFocus()?.id)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(R.id.playback_subtitles, view.findFocus()?.id)
+        subtitles.isEnabled = false
+        press(KeyEvent.KEYCODE_BUTTON_A)
+        assertTrue(view.isFocused)
+        assertEquals(0, opened)
+    }
+
+    @Test
+    fun unavailableCaptionsDoNotCaptureRepeatsOrTheRelease() {
+        val key = KeyEvent.KEYCODE_CAPTIONS
+        val subtitles = view.findViewById<View>(R.id.playback_subtitles)
+        subtitles.isEnabled = false
+        assertFalse(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key)))
+        subtitles.isEnabled = true
+        assertFalse(view.dispatchKeyEvent(KeyEvent(0, 500, KeyEvent.ACTION_DOWN, key, 1)))
+        assertFalse(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key)))
     }
 
     @Test
@@ -384,6 +435,6 @@ class RemotePlayerViewTest {
 
     private fun press(key: Int) {
         assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key)))
-        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key)))
     }
 }

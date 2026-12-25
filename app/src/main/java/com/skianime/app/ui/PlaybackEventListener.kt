@@ -23,7 +23,8 @@ internal class PlaybackEventListener(
     private val onIsPlaying: (Boolean) -> Unit,
     private val onPhase: (PlaybackPhase) -> Unit = {},
     private val onPositionChanged: () -> Unit = {},
-    private val onPause: () -> Unit = {}
+    private val onPlayRequested: () -> Unit = {},
+    private val onProgress: (Long, Long) -> Unit = { _, _ -> }
 ) : AnalyticsListener {
     private val window = Timeline.Window()
 
@@ -62,8 +63,19 @@ internal class PlaybackEventListener(
 
     override fun onPlayWhenReadyChanged(eventTime: AnalyticsListener.EventTime, playWhenReady: Boolean, reason: Int) {
         acceptedItem(eventTime) ?: return
+        if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) onPlayRequested()
         updatePhase(eventTime)
-        if (!playWhenReady && items.renderedFrame && player.playbackState != Player.STATE_ENDED) onPause()
+        if (!playWhenReady) saveProgress()
+    }
+
+    // A requested start position can exist before the decoder produces a single frame.
+    fun saveProgress() {
+        if (!items.renderedFrame || !items.accepts(player.currentMediaItem?.mediaId) ||
+            player.playbackState == Player.STATE_ENDED) return
+        val position = player.currentPosition
+        val duration = player.duration.coerceAtLeast(0L)
+        if (position < 0 || (position == 0L && duration == 0L)) return
+        onProgress(position, duration)
     }
 
     override fun onPlaybackSuppressionReasonChanged(eventTime: AnalyticsListener.EventTime, playbackSuppressionReason: Int) {
@@ -85,7 +97,12 @@ internal class PlaybackEventListener(
         if (items.health.rebuffers > previousBuffers && automaticQuality() && items.reduceQuality(id, eventTime.realtimeMs)) {
             onReduceQuality()
         }
-        if (state == Player.STATE_ENDED && items.finish(id)) onFinished()
+        if (state != Player.STATE_ENDED) return
+        if (!items.renderedFrame) {
+            if (items.fail(id)) fail("Stream ended before video started")
+            return
+        }
+        if (items.finish(id)) onFinished()
     }
 
     override fun onIsPlayingChanged(eventTime: AnalyticsListener.EventTime, isPlaying: Boolean) {
@@ -107,7 +124,9 @@ internal class PlaybackEventListener(
 
     private fun fail(message: String) {
         onPhase(PlaybackPhase.FAILED)
-        onError(message, player.currentPosition)
+        val position = player.currentPosition
+        if (items.renderedFrame && position > 0) onProgress(position, player.duration.coerceAtLeast(0L))
+        onError(message, position)
     }
 
     private fun acceptedItem(eventTime: AnalyticsListener.EventTime): String? {

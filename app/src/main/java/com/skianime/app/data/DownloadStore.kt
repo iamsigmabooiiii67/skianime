@@ -62,6 +62,9 @@ class DownloadStore internal constructor(
     private var savedAt = now()
     private val _entries = MutableStateFlow(savedEntries)
     val entries = _entries.asStateFlow()
+    private val _inventory = MutableStateFlow(savedEntries)
+    // Only active transfer rows need the byte counters from every worker tick.
+    internal val inventory = _inventory.asStateFlow()
 
     fun get(id: String): EpisodeDownload? = _entries.value.firstOrNull { it.id == id }
 
@@ -98,18 +101,15 @@ class DownloadStore internal constructor(
 
     private fun persist(entries: List<EpisodeDownload>, progressOnly: Boolean = false) {
         if (entries == _entries.value) return
-        if (entries == savedEntries) {
-            _entries.value = entries
-            return
-        }
-
         val time = now()
         // File checkpoints own resumption; only the displayed running counters may lag on restart.
-        if (progressOnly && time >= savedAt && time - savedAt < 5_000L) {
-            _entries.value = entries
-            return
-        }
+        val deferWrite = progressOnly && time >= savedAt && time - savedAt < 5_000L
+        if (!deferWrite && entries != savedEntries) writeSnapshot(entries, time)
+        _entries.value = entries
+        if (!progressOnly) _inventory.value = entries
+    }
 
+    private fun writeSnapshot(entries: List<EpisodeDownload>, time: Long) {
         val cache = HashMap<String, EncodedEntry>(entries.size)
         val json = entries.joinToString(separator = ",", prefix = "[", postfix = "]") { entry ->
             val encoded = encodedEntries[entry.id]?.takeIf { it.entry == entry }
@@ -121,7 +121,6 @@ class DownloadStore internal constructor(
         encodedEntries = cache
         savedEntries = entries
         savedAt = time
-        _entries.value = entries
     }
 
     private fun load(): List<EpisodeDownload> {

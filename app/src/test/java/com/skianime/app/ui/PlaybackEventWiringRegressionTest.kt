@@ -13,6 +13,8 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import com.skianime.app.data.Anime
+import com.skianime.app.data.WatchStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,6 +24,7 @@ import org.junit.runner.RunWith
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @OptIn(UnstableApi::class)
@@ -42,7 +45,10 @@ class PlaybackEventWiringRegressionTest {
     private val trackUpdates = mutableListOf<Tracks>()
     private val playingUpdates = mutableListOf<Boolean>()
     private val phases = mutableListOf<PlaybackPhase>()
-    private var pauses = 0
+    private val progress = mutableListOf<Pair<Long, Long>>()
+    private val watch by lazy { WatchStore(RuntimeEnvironment.getApplication()) }
+    private val anime = Anime(17, titleRomaji = "Fixture")
+    private var playRequests = 0
     private val listener = PlaybackEventListener(
         player, items,
         isCurrentRequest = { items.request === request },
@@ -54,7 +60,11 @@ class PlaybackEventWiringRegressionTest {
         onReduceQuality = { qualityReductions++ },
         onIsPlaying = { playingUpdates += it },
         onPhase = { phases += it },
-        onPause = { pauses++ }
+        onPlayRequested = { playRequests++ },
+        onProgress = { position, duration ->
+            progress += position to duration
+            watch.saveProgress(anime, 6, position, duration)
+        }
     )
 
     @Before
@@ -64,6 +74,66 @@ class PlaybackEventWiringRegressionTest {
         `when`(player.playbackState).thenAnswer { state }
         `when`(player.playWhenReady).thenReturn(true)
         `when`(player.currentPosition).thenReturn(42_000L)
+    }
+
+    @Test
+    fun unsuccessfulAttemptsLeaveThePreviousEpisodeInContinueWatching() {
+        watch.saveProgress(anime, 5, 1_080_000L, 1_400_000L)
+        val previous = watch.progress(anime.id)
+        listener.saveProgress()
+        prepare()
+        val first = eventTime(requireNotNull(item))
+        listener.onPlayWhenReadyChanged(first, false, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        listener.saveProgress()
+        listener.onPlayerError(first, playbackError())
+        listener.saveProgress()
+        prepare()
+        listener.onPlaybackStateChanged(eventTime(requireNotNull(item)), Player.STATE_ENDED)
+        listener.saveProgress()
+        assertTrue(progress.isEmpty())
+        assertEquals(0, finished)
+        assertEquals(previous, watch.progress(anime.id))
+
+        prepare()
+        val retry = eventTime(requireNotNull(item))
+        listener.onRenderedFirstFrame(retry, Any(), 0)
+        `when`(player.duration).thenReturn(1_440_000L)
+        listener.saveProgress()
+        assertEquals(42_000L, watch.resumePosition(anime.id, 6))
+        assertEquals(1_440_000L, watch.progress(anime.id)?.durationMs)
+        listener.onPlaybackStateChanged(retry, Player.STATE_ENDED)
+        listener.saveProgress()
+        assertEquals(1, progress.size)
+        assertEquals(1, finished)
+    }
+
+    @Test
+    fun decoderFailureKeepsTheLastRenderedPositionAcrossAnUnplayableRetry() {
+        prepare()
+        val first = eventTime(requireNotNull(item))
+        listener.onRenderedFirstFrame(first, Any(), 0)
+        `when`(player.duration).thenReturn(C.TIME_UNSET)
+        listener.onPlayerError(first, playbackError())
+        prepare()
+        `when`(player.currentPosition).thenReturn(0L)
+        listener.onPlayerError(eventTime(requireNotNull(item)), playbackError())
+        listener.saveProgress()
+        assertEquals(listOf(42_000L to 0L), progress)
+        assertEquals(42_000L, watch.resumePosition(anime.id, 6))
+    }
+
+    @Test
+    fun onlyAPlayRequestForTheAttachedItemCanResumeAfterSleep() {
+        prepare()
+        val old = eventTime(requireNotNull(item))
+        prepare()
+        val current = eventTime(requireNotNull(item))
+        listener.onPlayWhenReadyChanged(old, true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        listener.onIsPlayingChanged(current, true)
+        listener.onPlayWhenReadyChanged(current, true, Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+        assertEquals(0, playRequests)
+        listener.onPlayWhenReadyChanged(current, true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        assertEquals(1, playRequests)
     }
 
     @Test
@@ -249,7 +319,7 @@ class PlaybackEventWiringRegressionTest {
         listener.onDroppedVideoFrames(at(44_000), 8, 500)
         `when`(player.playWhenReady).thenReturn(false)
         listener.onPlayWhenReadyChanged(at(45_000), false, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-        assertEquals(1, pauses)
+        assertEquals(listOf(42_000L to 0L), progress)
         assertEquals(PlaybackPhase.PAUSED, phases.last())
         assertEquals(0, qualityReductions)
         assertEquals(820L, items.health.firstFrameMs)

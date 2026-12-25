@@ -214,6 +214,52 @@ class OfflineEpisodeAvailabilityTest {
     }
 
     @Test
+    fun sharedNestedPlaylistMustFitTheDepthLimitOnEveryPath() = runBlocking {
+        val root = content("root", master("leaf") + "#EXT-X-STREAM-INF:BANDWIDTH=256000\nbranch\n")
+        content("branch", master("leaf"))
+        val leaf = content("leaf", media())
+        val segment = content("segment.bin", "media")
+        assertFalse(isOfflineEpisodeAvailable(context, source(root), OfflineValidationLimits(maxDepth = 2)))
+        provider.opened.clear()
+        assertTrue(isOfflineEpisodeAvailable(context, source(root), OfflineValidationLimits(maxDepth = 3)))
+        assertEquals(1, provider.opened.count { it == leaf })
+        assertEquals(1, provider.opened.count { it == segment })
+    }
+
+    @Test
+    fun sharedRangesOpenOncePerInspectionAndStillCheckTheLastByteOnSelection() = runBlocking {
+        val root = content("root", master("video"))
+        content("video", buildString {
+            append("#EXTM3U\n#EXT-X-TARGETDURATION:4\n")
+            append("#EXT-X-MAP:URI=\"shared\",BYTERANGE=\"4@0\"\n")
+            repeat(100) { append("#EXTINF:4,\n#EXT-X-BYTERANGE:4@${4 + it * 4}\nshared\n") }
+            append("#EXT-X-ENDLIST\n")
+        })
+        val shared = content("shared", "x".repeat(404))
+        val entry = EpisodeDownload("fixture", Anime(id = 1), 1, AudioPreference.SUB, "720p", "file:///downloads",
+            state = DownloadState.COMPLETE, source = source(root))
+        val candidate = requireNotNull(entry.offlineCandidate())
+        val cache = OfflineAvailabilityCache { isOfflineEpisodeAvailable(context, it) }
+        assertEquals(setOf(candidate), cache.scan(listOf(candidate)))
+        assertEquals(1, provider.opened.count { it == shared })
+        provider.files.getValue(shared).writeText("x".repeat(403))
+        assertNull(cache.revalidateSelection(candidate) { entry })
+        assertEquals(2, provider.opened.count { it == shared })
+    }
+
+    @Test
+    fun successfulMediaProbeCannotStandInForAnExactKeyCheck() = runBlocking {
+        val root = content("root", master("one") + "#EXT-X-STREAM-INF:BANDWIDTH=256000\ntwo\n")
+        content("one", media("shared"))
+        content("two", media(tags = "#EXT-X-KEY:METHOD=AES-128,URI=\"shared\""))
+        content("segment.bin", "media")
+        val shared = content("shared", "short")
+        assertFalse(isOfflineEpisodeAvailable(context, source(root)))
+        provider.files.getValue(shared).writeText("1234567890123456")
+        assertTrue(isOfflineEpisodeAvailable(context, source(root)))
+    }
+
+    @Test
     fun incompleteAndInvalidPlaylistsAndEmptyMediaRemainUnavailable() = runBlocking {
         file("segment.bin", "media")
         val playlist = file("video.m3u8", "")

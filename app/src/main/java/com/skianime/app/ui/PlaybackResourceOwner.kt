@@ -176,12 +176,12 @@ internal class PlaybackResourceOwner(
     private fun retire() {
         if (!isActive) return
         isActive = false
-        items.close()
         val retiringSession = session
         session = null
         try {
             onRetired()
         } finally {
+            items.close()
             try {
                 player.pause()
             } finally {

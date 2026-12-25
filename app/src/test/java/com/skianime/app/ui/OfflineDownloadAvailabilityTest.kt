@@ -126,6 +126,66 @@ class OfflineDownloadAvailabilityTest {
     }
 
     @Test
+    fun largeScansPublishNearbyEpisodesEarlyAndBoundSnapshotCopies() = runBlocking {
+        val entries = List(1025) { candidate("episode-$it") }
+        val updates = mutableListOf<Set<OfflineDownloadCandidate>>()
+        var calls = 0
+        val cache = OfflineAvailabilityCache { calls++; true }
+        val result = cache.scan(entries, onUpdate = updates::add)
+        assertEquals(entries.toSet(), result)
+        assertEquals(result, updates.last())
+        assertEquals(entries.take(2).toSet(), updates[2])
+        assertTrue(updates.sumOf { it.size } <= entries.size * 3)
+        updates.clear()
+        assertEquals(result, cache.scan(entries.reversed(), onUpdate = updates::add))
+        assertEquals(listOf(result), updates)
+        assertEquals(entries.size, calls)
+    }
+
+    @Test
+    fun cancelledScanRetainsUnpublishedChecksAndDropsReplacedEntriesOnRestart() = runBlocking {
+        val entries = List(7) { candidate("episode-$it") }
+        val started = CompletableDeferred<Unit>()
+        val calls = mutableListOf<String>()
+        val cache = OfflineAvailabilityCache {
+            calls += it.url
+            if (it == entries.last().source) {
+                started.complete(Unit)
+                awaitCancellation()
+            }
+            true
+        }
+        val scan = launch { cache.scan(entries) }
+        started.await()
+        scan.cancelAndJoin()
+        val retained = entries.subList(1, 6)
+        val replacement = entries.first().copy(workId = "new-work")
+        val updates = mutableListOf<Set<OfflineDownloadCandidate>>()
+        val changed = retained + replacement
+        assertEquals(changed.toSet(), cache.scan(changed, onUpdate = updates::add))
+        assertEquals(retained.toSet(), updates.first())
+        assertEquals(entries.map { it.source.url } + replacement.source.url, calls)
+    }
+
+    @Test
+    fun selectionChecksFreshFilesWithoutWaitingForTheLibraryScan() = runBlocking {
+        val selected = download("next")
+        val next = requireNotNull(selected.offlineCandidate())
+        val blocked = candidate("later")
+        var calls = 0
+        val cache = OfflineAvailabilityCache {
+            if (it == blocked.source) awaitCancellation()
+            ++calls == 1
+        }
+        val scan = launch(start = CoroutineStart.UNDISPATCHED) { cache.scan(listOf(next, blocked)) }
+        val selection = async(start = CoroutineStart.UNDISPATCHED) { cache.revalidateSelection(next) { selected } }
+        assertTrue(selection.isCompleted)
+        assertNull(selection.await())
+        assertEquals(2, calls)
+        scan.cancelAndJoin()
+    }
+
+    @Test
     fun selectedMediaAlwaysRevalidatesEvenAfterASuccessfulCachedScan() = runBlocking {
         var exists = true
         var calls = 0
@@ -139,6 +199,36 @@ class OfflineDownloadAvailabilityTest {
         exists = true
         assertEquals(entry, cache.revalidateSelection(candidate) { entry })
         assertEquals(3, calls)
+    }
+
+    @Test
+    fun stalePreferredCopyFallsBackToAPlayableCopyInTheRequestedAudio() = runBlocking {
+        val other = download("dub").copy(audio = AudioPreference.DUB, source = download("dub").source?.copy(audio = AudioPreference.DUB))
+        val fallback = download("fallback").copy(quality = "480p")
+        val preferred = download("preferred")
+        val entries = listOf(other, download("other-episode").copy(episode = 2), fallback, preferred)
+        val candidates = entries.copiesForPlayback(1, 1, AudioPreference.SUB, "720p")
+        val checked = mutableListOf<String>()
+        val cache = OfflineAvailabilityCache { source -> checked += source.url; source != preferred.source }
+        val selected = cache.firstPlayable(candidates, entries.associateBy { it.id }::get)
+        assertEquals(fallback.offlineCandidate(), selected)
+        assertEquals(listOf(preferred.source?.url, fallback.source?.url), checked)
+    }
+
+    @Test
+    fun missingOrReplacedLocalCopiesAllowAnOnlineLookup() = runBlocking {
+        val downloads = listOf(download("a"), download("b"))
+        val copies = downloads.copiesForPlayback(1, 1, AudioPreference.SUB, null)
+        val entries = downloads.associateBy { it.id }.toMutableMap()
+        val missing = OfflineAvailabilityCache { false }
+        assertNull(missing.firstPlayable(copies, entries::get))
+        val changing = OfflineAvailabilityCache {
+            entries.remove("a")
+            entries["b"] = downloads.last().copy(workId = "replaced")
+            true
+        }
+        assertNull(changing.firstPlayable(copies, entries::get))
+        assertNull(changing.firstPlayable(emptyList(), entries::get))
     }
 
     @Test

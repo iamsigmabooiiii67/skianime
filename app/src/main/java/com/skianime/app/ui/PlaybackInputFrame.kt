@@ -75,19 +75,25 @@ internal class PlaybackInputFrame(context: Context) : FrameLayout(context) {
             KeyEvent.KEYCODE_VOLUME_MUTE -> true
             else -> false
         }
-        if (inputLocked) {
-            if (passthrough) return false
-            if (event.action == KeyEvent.ACTION_DOWN) blockedKeys += event.keyCode
-            if (event.action == KeyEvent.ACTION_UP) blockedKeys -= event.keyCode
-            return true
-        }
         if (event.keyCode in blockedKeys) {
             if (event.action == KeyEvent.ACTION_UP) blockedKeys -= event.keyCode
             if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return true
             blockedKeys -= event.keyCode
         }
-        if (event.action == KeyEvent.ACTION_DOWN) downKeys += event.keyCode
-        if (event.action == KeyEvent.ACTION_UP) downKeys -= event.keyCode
-        return super.dispatchKeyEvent(event)
+        if (inputLocked) {
+            if (passthrough) return false
+            if (event.action == KeyEvent.ACTION_DOWN) blockedKeys += event.keyCode
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && !playerView.hasFocus()) {
+            if (event.repeatCount != 0 && event.keyCode in downKeys) return true
+            if (!passthrough && event.repeatCount == 0) playerView.restoreRemoteInput()
+        }
+        val release = event.action == KeyEvent.ACTION_UP && downKeys.remove(event.keyCode)
+        val handled = super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            if (handled) downKeys += event.keyCode else downKeys -= event.keyCode
+        }
+        return handled || release
     }
 }

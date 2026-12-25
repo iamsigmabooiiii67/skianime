@@ -1,10 +1,13 @@
 package com.skianime.app.ui
 
+import android.os.SystemClock
 import android.widget.Toast
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -27,22 +30,32 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.skianime.app.AppContainer
 import com.skianime.app.data.DownloadState
 import com.skianime.app.data.EpisodeDownload
 import com.skianime.app.data.EpisodeDownloads
 import com.skianime.app.data.bulkRemoval
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DownloadsScreen(
     container: AppContainer,
@@ -50,7 +63,8 @@ fun DownloadsScreen(
     onPlayOffline: (String) -> Unit,
     onOpenDetail: (Int) -> Unit
 ) {
-    val downloads by container.downloads.entries.collectAsStateWithLifecycle()
+    val entries = container.downloads.entries
+    val downloads = container.downloads.inventory.collectAsStateWithLifecycle().value
     var filter by remember { mutableStateOf("All") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -65,14 +79,15 @@ fun DownloadsScreen(
             }
         }.sortedWith(compareBy({ it.anime.displayTitle.lowercase() }, { it.episode }, { it.audio.label }))
     }
-    val completed = downloads.filter { it.state == DownloadState.COMPLETE }
-    val totalBytes = completed.sumOf { it.bytes }
+    val completed = remember(downloads) { downloads.filter { it.state == DownloadState.COMPLETE } }
+    val totalBytes = remember(completed) { completed.sumOf { it.bytes } }
     val byShow = remember(completed) {
         completed.groupBy { it.anime.id }.values.map { group ->
             group.first().anime.displayTitle to group.sumOf { it.bytes }
         }.sortedByDescending { it.second }.take(5)
     }
-    val removable = filtered.bulkRemoval(completedOnly = filter == "Completed")
+    val removable = remember(filtered, filter) { filtered.bulkRemoval(completedOnly = filter == "Completed") }
+    val paused = remember(filtered) { filtered.filter { it.state == DownloadState.PAUSED } }
     if (pendingRemoval.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { pendingRemoval = emptyList() },
@@ -128,7 +143,7 @@ fun DownloadsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("All", "Active", "Completed", "Attention").forEach { name ->
                             FilterChip(
                                 selected = filter == name,
@@ -144,8 +159,7 @@ fun DownloadsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val paused = filtered.filter { it.state == DownloadState.PAUSED }
+                    FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (paused.isNotEmpty()) {
                             TextButton(onClick = { paused.forEach { EpisodeDownloads.resume(context, it.id) } }) {
                                 Text("Resume paused")
@@ -175,25 +189,18 @@ fun DownloadsScreen(
                     ) {
                         Text(download.anime.displayTitle, style = MaterialTheme.typography.titleMedium)
                         Text(download.episodeLabel, style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            when (download.state) {
-                                DownloadState.QUEUED -> "Queued"
-                                DownloadState.RUNNING -> "Downloading · ${download.progress}% · ${formatDownloadBytes(download.bytes)}"
-                                DownloadState.PAUSED -> "Paused · ${download.progress}% · ${formatDownloadBytes(download.bytes)} saved"
-                                DownloadState.COMPLETE -> "Complete · ${formatDownloadBytes(download.bytes)}"
-                                DownloadState.FAILED -> download.message ?: "Failed"
-                                DownloadState.CANCELLED -> "Cancelled"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (download.state == DownloadState.RUNNING) {
-                            LinearProgressIndicator(
-                                progress = { download.progress / 100f },
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        when (download.state) {
+                            DownloadState.RUNNING -> key(download.workId) {
+                                val index = remember(downloads) { downloads.indexOf(download) }
+                                RunningProgress(entries, index, download)
+                            }
+                            DownloadState.QUEUED -> DownloadStatus("Queued")
+                            DownloadState.PAUSED -> DownloadStatus("Paused · ${download.progress}% · ${formatDownloadBytes(download.bytes)} saved")
+                            DownloadState.COMPLETE -> DownloadStatus("Complete · ${formatDownloadBytes(download.bytes)}")
+                            DownloadState.FAILED -> DownloadStatus(download.message ?: "Failed")
+                            DownloadState.CANCELLED -> DownloadStatus("Cancelled")
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (download.state == DownloadState.COMPLETE) {
                                 TextButton(onClick = { onPlayOffline(download.id) }) { Text("Play") }
                             }
@@ -216,6 +223,54 @@ fun DownloadsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadStatus(label: String) {
+    Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun RunningProgress(entries: StateFlow<List<EpisodeDownload>>, index: Int, download: EpisodeDownload) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val progress by produceState<Pair<EpisodeDownload, TransferEstimate?>>(
+        download to null, entries, lifecycle, index
+    ) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val sampler = TransferSampler()
+            // The replayed snapshot may predate collection or contain resumed bytes.
+            var replay = true
+            entries.map { it.runningEntry(index, download) }
+                .distinctUntilChanged()
+                .collectLatest { entry ->
+                    if (entry == null) return@collectLatest
+                    val estimate = if (replay) null else sampler.sample(entry, SystemClock.elapsedRealtime())
+                    replay = false
+                    value = entry to estimate
+                    if (estimate != null) {
+                        delay(TransferSampler.STALE_MS)
+                        value = entry to null
+                    }
+                }
+        }
+    }
+    val (entry, estimate) = progress
+    DownloadStatus(buildString {
+        append("Downloading")
+        if (entry.progress > 0) append(" · ${entry.progress}%")
+        append(" · ${formatDownloadBytes(entry.bytes)}")
+        if (estimate != null) append(" · ${formatDownloadBytes(estimate.bytesPerSecond)}/s")
+        estimate?.secondsLeft?.let { seconds ->
+            append(" · ETA ~")
+            if (seconds >= 60) append("${seconds / 60}m ")
+            append("${seconds % 60}s")
+        }
+    })
+    if (entry.progress > 0) {
+        LinearProgressIndicator(progress = { entry.progress / 100f }, modifier = Modifier.fillMaxWidth())
+    } else {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     }
 }
 

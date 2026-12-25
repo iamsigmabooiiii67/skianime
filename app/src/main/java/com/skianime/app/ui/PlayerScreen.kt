@@ -74,8 +74,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -101,6 +100,7 @@ import com.skianime.app.data.PlayerTitlePreferences
 import com.skianime.app.data.PlayerGestureSettings
 import com.skianime.app.data.preloadNextMedia
 import com.skianime.app.data.playableDownload
+import com.skianime.app.data.EpisodeDownload
 import com.skianime.app.data.EpisodeSources
 import com.skianime.app.data.PlaybackKind
 import com.skianime.app.data.ProbeState
@@ -145,8 +145,6 @@ internal fun PlayerScreen(
     val device = LocalDeviceProfile.current
     val isTv = device.tv
     val remote = rememberPlayerRemote()
-    val activity = context.findActivity() as? MainActivity
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val navigateToEpisode by rememberUpdatedState(onNextEpisode)
     val defaultPlaybackSpeed by container.settings.playbackSpeed.collectAsStateWithLifecycle()
     var titlePreferences by remember(animeId, defaultPlaybackSpeed) {
@@ -239,11 +237,7 @@ internal fun PlayerScreen(
     }
 
     fun leavePlayer() {
-        if (!ended) {
-            anime?.let { media ->
-                container.watch.saveProgress(media, episode, playbackPositionMs, playbackDurationMs)
-            }
-        }
+        if (leaving) return
         leaving = true
         handoff.clear()
         prefetchedEpisode.clear()
@@ -251,11 +245,9 @@ internal fun PlayerScreen(
     }
 
     fun openEpisode(target: Int) {
-        if (switchingEpisode || leaving) return
-        val media = anime ?: return
+        if (pendingEpisode != null || leaving || anime == null) return
         pendingEpisode = target
         episodeSwitchError = null
-        if (!ended) container.watch.saveProgress(media, episode, playbackPositionMs, playbackDurationMs)
     }
 
     BackHandler(enabled = screenLocked) { screenLocked = false }
@@ -265,20 +257,6 @@ internal fun PlayerScreen(
             episodeSwitchError != null -> episodeSwitchError = null
             else -> leavePlayer()
         }
-    }
-
-    DisposableEffect(lifecycle, activity) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && activity?.isInPictureInPictureMode != true) {
-                anime?.let { media ->
-                    if (!ended && !leaving) {
-                        container.watch.saveProgress(media, episode, playbackPositionMs, playbackDurationMs)
-                    }
-                }
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(animeId, animeAttempt) {
@@ -299,11 +277,10 @@ internal fun PlayerScreen(
         val target = pendingEpisode ?: return@LaunchedEffect
         val media = anime ?: return@LaunchedEffect
         try {
-            val offlineDownload = container.downloads.entries.value
-                .playableDownload(media.id, target, audioPreference)
-                ?.takeIf { download ->
-                    download.source?.let { isOfflineEpisodeAvailable(context, it) } == true
-                }
+            val downloads = container.downloads
+            val copies = downloads.inventory.value.copiesForPlayback(media.id, target, audioPreference, nextQuality)
+            val offlineDownload = OfflineAvailabilityCache { isOfflineEpisodeAvailable(context, it) }
+                .firstPlayable(copies, downloads::get)
             if (offlineDownload != null) {
                 if (leaving) return@LaunchedEffect
                 leaving = true
@@ -641,7 +618,7 @@ internal fun PlayerScreen(
                         skipIntervals = skipIntervals,
                         autoSkipOpenings = autoSkipOpenings,
                         autoSkipEndings = autoSkipEndings,
-                        resumePositionMs = maxOf(playbackPositionMs, container.watch.resumePosition(animeId, episode)),
+                        resumePositionMs = playbackPositionMs,
                         restartToken = restartToken,
                         onControlsVisible = { controlsVisible = it },
                         onStarted = {
@@ -656,17 +633,10 @@ internal fun PlayerScreen(
                         },
                         onProgress = { position, duration ->
                             if (!ended) {
-                                val safePosition = position.coerceAtLeast(0L)
-                                val safeDuration = duration.coerceAtLeast(0L)
-                                if (safePosition > 0L || safeDuration > 0L || playbackPositionMs == 0L) {
-                                    playbackPositionMs = safePosition
-                                    playbackDurationMs = safeDuration
-                                    anime?.let { media ->
-                                        container.watch.saveProgress(media, episode, safePosition, safeDuration)
-                                        if (safeDuration > 0 && safePosition >= safeDuration * WATCH_SYNC_COMPLETION_FRACTION) {
-                                            container.watchSync.record(media, episode)
-                                        }
-                                    }
+                                playbackPositionMs = position
+                                if (duration > 0) playbackDurationMs = duration
+                                anime?.let { media ->
+                                    saveEpisodeProgress(container, media, episode, position, duration)
                                 }
                             }
                         },
@@ -677,12 +647,9 @@ internal fun PlayerScreen(
                                 anime?.let { media -> markEpisodeFinished(container, media, episode, nextEpisodeNumber()) }
                             }
                         },
-                        onError = { message, position ->
+                        onError = { message, _ ->
                             playing = false
                             screenLocked = false
-                            val safePosition = position.takeIf { it > 0L } ?: playbackPositionMs
-                            playbackPositionMs = safePosition
-                            anime?.let { container.watch.saveProgress(it, episode, safePosition, playbackDurationMs) }
                             container.mediaRoutes.invalidate(current)
                             if (relayUrl.isNotBlank() && !routeRetried) {
                                 routeRetried = true
@@ -702,6 +669,12 @@ internal fun PlayerScreen(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+                } else if (sleepTimer.blocksAutoplay) {
+                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Sleep timer ended", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                        PlayerAction("Resume playback", sleepTimer::resumeManually,
+                            Modifier.padding(top = 16.dp).initialPlayerFocus(), primary = true)
+                    }
                 } else {
                     EmbedPlayer(
                         sources = current,
@@ -731,7 +704,8 @@ internal fun PlayerScreen(
             EpisodeEndOverlay(
                 nextEpisode = nextEpisodeNumber(),
                 title = anime?.displayTitle.orEmpty(),
-                autoplay = autoplayNextEpisode && !stopAtEpisodeEnd && !sleepTimer.expired,
+                autoplay = autoplayNextEpisode && !stopAtEpisodeEnd,
+                sleepTimer = sleepTimer,
                 countdownSeconds = autoplayCountdown,
                 blocked = switchingEpisode || episodeSwitchError != null || screenLocked,
                 onReplay = {
@@ -832,26 +806,26 @@ internal fun PlayerScreen(
                 detail = "${episodeNumbers.size} available",
                 onClick = { showControlsMenu = false; showEpisodeSheet = true }
             )
+            SleepTimerRow(sleepTimer)
             if (directPlayback) {
-                SleepTimerRow(sleepTimer)
                 AutoplayRows(container, autoplayNextEpisode, stopAtEpisodeEnd, autoplayCountdown)
+                PanelSection("Player")
+                PlayerPanelRow(
+                    label = "Playback statistics",
+                    icon = R.drawable.ic_player_stats,
+                    detail = if (showPlaybackStats) "On" else "Off",
+                    onClick = { showPlaybackStats = !showPlaybackStats }
+                )
+                PlayerPanelRow(
+                    label = "Screen lock",
+                    icon = R.drawable.ic_player_lock,
+                    detail = if (screenLocked) "On" else "Off",
+                    onClick = {
+                        screenLocked = !screenLocked
+                        showControlsMenu = false
+                    }
+                )
             }
-            PanelSection("Player")
-            PlayerPanelRow(
-                label = "Playback statistics",
-                icon = R.drawable.ic_player_stats,
-                detail = if (showPlaybackStats) "On" else "Off",
-                onClick = { showPlaybackStats = !showPlaybackStats }
-            )
-            PlayerPanelRow(
-                label = "Screen lock",
-                icon = R.drawable.ic_player_lock,
-                detail = if (screenLocked) "On" else "Off",
-                onClick = {
-                    screenLocked = !screenLocked
-                    showControlsMenu = false
-                }
-            )
         }
     }
 
@@ -918,7 +892,6 @@ internal fun PlayerScreen(
             },
             current = sources?.provider ?: preferredProvider,
             onSelect = { id ->
-                anime?.let { container.watch.saveProgress(it, episode, playbackPositionMs) }
                 preferredProvider = id
                 failedProviders = emptySet()
                 showSourceSheet = false
@@ -953,12 +926,13 @@ internal fun OfflinePlayerScreen(
     sleepTimer: PlaybackSleepTimer,
     downloadId: String,
     onBack: () -> Unit,
-    onPlayDownload: (String) -> Unit = {}
+    onPlayDownload: (EpisodeDownload) -> Unit = {},
+    verifiedOnEntry: OfflineDownloadCandidate? = null
 ) {
     val context = LocalContext.current
     val playerScope = rememberCoroutineScope()
     val device = LocalDeviceProfile.current
-    val downloads by container.downloads.entries.collectAsStateWithLifecycle()
+    val downloads by container.downloads.inventory.collectAsStateWithLifecycle()
     val audioPreference by container.settings.audioPreference.collectAsStateWithLifecycle()
     val globalPlaybackSpeed by container.settings.playbackSpeed.collectAsStateWithLifecycle()
     val subtitlePreferences by container.settings.subtitles.collectAsStateWithLifecycle()
@@ -970,11 +944,11 @@ internal fun OfflinePlayerScreen(
     val seekInterval by container.settings.seekIntervalSeconds.collectAsStateWithLifecycle()
     val playerGestures by container.settings.playerGestures.collectAsStateWithLifecycle()
     val entry = downloads.firstOrNull { it.id == downloadId }
-    val source = entry?.takeIf { it.state == com.skianime.app.data.DownloadState.COMPLETE }?.source
+    val candidate = remember(entry) { entry?.offlineCandidate() }
+    val source = candidate?.source
     var playbackPositionMs by remember(downloadId) {
         mutableLongStateOf(entry?.let { container.watch.resumePosition(it.anime.id, it.episode) } ?: 0L)
     }
-    var playbackDurationMs by remember(downloadId) { mutableLongStateOf(0L) }
     var playbackError by remember(downloadId) { mutableStateOf<String?>(null) }
     var episodeSwitchError by remember(downloadId) { mutableStateOf<String?>(null) }
     var switchingEpisode by remember(downloadId) { mutableStateOf(false) }
@@ -982,8 +956,10 @@ internal fun OfflinePlayerScreen(
     var ended by remember(downloadId) { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var screenLocked by remember(downloadId) { mutableStateOf(false) }
-    var localMediaAvailable by remember(downloadId) { mutableStateOf<Boolean?>(null) }
     var availabilityAttempt by remember(downloadId) { mutableIntStateOf(0) }
+    var localMediaAvailable by remember(candidate, availabilityAttempt) {
+        mutableStateOf<Boolean?>(if (candidate != null && candidate == verifiedOnEntry && availabilityAttempt == 0) true else null)
+    }
     val offlineContext = context.applicationContext
     val offlineAvailability = remember(offlineContext, entry?.anime?.id, availabilityAttempt) {
         OfflineAvailabilityCache { media -> isOfflineEpisodeAvailable(offlineContext, media) }
@@ -992,11 +968,9 @@ internal fun OfflinePlayerScreen(
     LaunchedEffect(downloadId, entry?.anime?.id, entry?.episode) {
         val current = entry ?: return@LaunchedEffect
         playbackPositionMs = container.watch.resumePosition(current.anime.id, current.episode)
-        playbackDurationMs = container.watch.progress(current.anime.id)
-            ?.takeIf { it.episode == current.episode }?.durationMs ?: 0L
     }
-    LaunchedEffect(downloadId, source, availabilityAttempt) {
-        localMediaAvailable = null
+    LaunchedEffect(candidate, availabilityAttempt) {
+        if (localMediaAvailable == true) return@LaunchedEffect
         localMediaAvailable = source?.let { isOfflineEpisodeAvailable(context, it) } ?: false
     }
     BackHandler(enabled = screenLocked) { screenLocked = false }
@@ -1007,8 +981,7 @@ internal fun OfflinePlayerScreen(
 
     fun switchToDownload(
         targetId: String,
-        requestedAudio: com.skianime.app.data.AudioPreference? = null,
-        saveCurrent: Boolean = true
+        requestedAudio: AudioPreference? = null
     ): Boolean {
         val current = entry ?: return false
         if (switchingEpisode || screenLocked) return false
@@ -1028,16 +1001,8 @@ internal fun OfflinePlayerScreen(
                 val latestTarget = offlineAvailability.revalidateSelection(targetCandidate) {
                     container.downloads.get(targetId)
                 } ?: error("That download changed or its local media is missing or incomplete")
-                if (saveCurrent) {
-                    container.watch.saveProgress(
-                        current.anime,
-                        current.episode,
-                        playbackPositionMs,
-                        playbackDurationMs
-                    )
-                }
                 container.settings.setAudioPreference(target.audio)
-                onPlayDownload(latestTarget.id)
+                onPlayDownload(latestTarget)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -1101,8 +1066,9 @@ internal fun OfflinePlayerScreen(
             val resizeMode = titlePreferences.resizeMode
             val audioOffsetMs = titlePreferences.audioOffsetMs
             var restartToken by remember(source) { mutableIntStateOf(0) }
-            val candidates = remember(downloads, entry.anime.id) {
-                offlineDownloadCandidates(downloads, entry.anime.id).sortedBy { kotlin.math.abs(it.episode - entry.episode) }
+            val candidates = remember(downloads, candidate) {
+                offlineDownloadCandidates(downloads, entry.anime.id).filterNot { it == candidate }
+                    .sortedBy { kotlin.math.abs(it.episode - entry.episode) }
             }
             var availableCandidates by remember(offlineAvailability) {
                 mutableStateOf(emptySet<OfflineDownloadCandidate>())
@@ -1115,7 +1081,7 @@ internal fun OfflinePlayerScreen(
             val verifiedDownloads = remember(downloads, entry, availableCandidates) {
                 downloads.filter { download ->
                     download.anime.id == entry.anime.id &&
-                        download.offlineCandidate()?.let { it in availableCandidates } == true
+                        (download.id == entry.id || download.offlineCandidate()?.let { it in availableCandidates } == true)
                 }.groupBy { it.audio to it.episode }.values
                     .mapNotNull { versions -> versions.maxByOrNull { if (it.quality == entry.quality) 1 else 0 } }
             }
@@ -1136,11 +1102,11 @@ internal fun OfflinePlayerScreen(
             val navigation = PlayerNavigation(
                 audio = entry.audio.label,
                 onBack = { if (!screenLocked) onBack() },
-                onPrevious = previousDownload?.let { download -> { switchToDownload(download.id, saveCurrent = !ended) } },
-                onNext = nextDownload?.let { download -> { switchToDownload(download.id, saveCurrent = !ended) } },
+                onPrevious = previousDownload?.let { download -> { switchToDownload(download.id) } },
+                onNext = nextDownload?.let { download -> { switchToDownload(download.id) } },
                 onEpisodes = { if (!screenLocked) showEpisodes = true },
                 onAudio = alternateAudioDownload?.let { download -> {
-                    switchToDownload(download.id, alternateAudio, saveCurrent = !ended)
+                    switchToDownload(download.id, alternateAudio)
                 } }
             )
             VideoPlayer(
@@ -1185,14 +1151,8 @@ internal fun OfflinePlayerScreen(
                 },
                 onProgress = { position, duration ->
                     if (!ended) {
-                        val safePosition = position.coerceAtLeast(0L)
-                        val safeDuration = duration.coerceAtLeast(0L)
-                        playbackPositionMs = safePosition
-                        playbackDurationMs = safeDuration
-                        container.watch.saveProgress(entry.anime, entry.episode, safePosition, safeDuration)
-                        if (safeDuration > 0 && safePosition >= safeDuration * WATCH_SYNC_COMPLETION_FRACTION) {
-                            container.watchSync.record(entry.anime, entry.episode)
-                        }
+                        playbackPositionMs = position
+                        saveEpisodeProgress(container, entry.anime, entry.episode, position, duration)
                     }
                 },
                 onStarted = { container.watchSync.record(entry.anime) },
@@ -1202,10 +1162,7 @@ internal fun OfflinePlayerScreen(
                         markEpisodeFinished(container, entry.anime, entry.episode, nextDownload?.episode)
                     }
                 },
-                onError = { message, position ->
-                    val safePosition = position.takeIf { it > 0L } ?: playbackPositionMs
-                    playbackPositionMs = safePosition
-                    container.watch.saveProgress(entry.anime, entry.episode, safePosition, playbackDurationMs)
+                onError = { message, _ ->
                     screenLocked = false
                     playbackError = message
                 },
@@ -1227,7 +1184,7 @@ internal fun OfflinePlayerScreen(
                         enabled = alternateAudioDownload != null,
                         onClick = {
                             alternateAudioDownload?.let { download ->
-                                switchToDownload(download.id, alternateAudio, saveCurrent = !ended)
+                                switchToDownload(download.id, alternateAudio)
                                 showOptions = false
                             }
                         }
@@ -1276,8 +1233,8 @@ internal fun OfflinePlayerScreen(
                     selected = entry.episode,
                     onSelect = { selected ->
                         showEpisodes = false
-                        verifiedEpisodes.firstOrNull { it.episode == selected }
-                            ?.let { switchToDownload(it.id, saveCurrent = !ended) }
+                        verifiedEpisodes.firstOrNull { it.episode == selected && selected != entry.episode }
+                            ?.let { switchToDownload(it.id) }
                     },
                     onDismiss = { showEpisodes = false }
                 )
@@ -1286,7 +1243,8 @@ internal fun OfflinePlayerScreen(
                 EpisodeEndOverlay(
                     nextEpisode = nextDownload?.episode,
                     title = entry.anime.displayTitle,
-                    autoplay = autoplayNextEpisode && !stopAtEpisodeEnd && !sleepTimer.expired,
+                    autoplay = autoplayNextEpisode && !stopAtEpisodeEnd,
+                    sleepTimer = sleepTimer,
                     countdownSeconds = autoplayCountdown,
                     blocked = switchingEpisode || episodeSwitchError != null || screenLocked,
                     onReplay = {
@@ -1295,7 +1253,7 @@ internal fun OfflinePlayerScreen(
                         restartToken++
                     },
                     onNext = {
-                        nextDownload?.let { switchToDownload(it.id, saveCurrent = false) }
+                        nextDownload?.let { switchToDownload(it.id) }
                     }
                 )
             }
@@ -1396,26 +1354,29 @@ internal fun EpisodeEndOverlay(
     autoplay: Boolean = false,
     countdownSeconds: Int = 5,
     blocked: Boolean = false,
+    sleepTimer: PlaybackSleepTimer? = null,
     onReplay: () -> Unit,
     onNext: () -> Unit
 ) {
     var cancelled by remember(nextEpisode, autoplay, countdownSeconds) { mutableStateOf(false) }
     var secondsLeft by remember(nextEpisode, autoplay, countdownSeconds) { mutableIntStateOf(countdownSeconds) }
     val currentOnNext by rememberUpdatedState(onNext)
-    val countdownActive = autoplay && nextEpisode != null && !cancelled && !blocked
-    LaunchedEffect(countdownActive, nextEpisode, countdownSeconds) {
+    val countdownActive = autoplay && nextEpisode != null && !cancelled && !blocked && sleepTimer?.blocksAutoplay != true
+    LaunchedEffect(countdownActive, nextEpisode, countdownSeconds, sleepTimer) {
         if (!countdownActive) return@LaunchedEffect
         while (secondsLeft > 0) {
             delay(1_000)
             secondsLeft--
         }
         cancelled = true
-        currentOnNext()
+        if (sleepTimer?.blocksAutoplay != true) currentOnNext()
     }
     if (blocked) return
     EpisodeEndCard(
         title, nextEpisode, secondsLeft.takeIf { countdownActive }, countdownSeconds,
-        onReplay = onReplay, onNext = { cancelled = true; onNext() }, onCancel = { cancelled = true }
+        onReplay = { sleepTimer?.resumeManually(); onReplay() },
+        onNext = { cancelled = true; sleepTimer?.resumeManually(); onNext() },
+        onCancel = { cancelled = true }
     )
 }
 
@@ -1563,13 +1524,11 @@ internal fun VideoPlayer(
                     .setMaxVideoSize(854, 480).setMaxVideoBitrate(1_200_000).build()
                 currentOnReduceQuality()
             },
-            onIsPlaying = { isPlaying ->
-                if (isPlaying && currentSleepTimer.expired) currentSleepTimer.clear()
-                currentOnPlaying(isPlaying)
-            },
+            onIsPlaying = { currentOnPlaying(it) },
+            onPlayRequested = { currentSleepTimer.resumeManually() },
             onPhase = { phase = it },
             onPositionChanged = { positionChange++ },
-            onPause = { currentOnProgress(exoPlayer.currentPosition, exoPlayer.duration) }
+            onProgress = { position, duration -> currentOnProgress(position, duration) }
         )
     }
 
@@ -1586,13 +1545,11 @@ internal fun VideoPlayer(
                     positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
                     playWhenReady = exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED
                 )
-                if (exoPlayer.playbackState != Player.STATE_ENDED) {
-                    currentOnProgress(exoPlayer.currentPosition, exoPlayer.duration)
-                }
+                if (owner.items.request === currentPreparationRequest) listener.saveProgress()
             }
         }
         playbackActive = owner.isActive
-        activity?.attachPipPlayer(exoPlayer)
+        activity?.attachPipPlayer(exoPlayer) { !currentSleepTimer.blocksAutoplay }
         onDispose {
             owner.release {
                 exoPlayer.removeAnalyticsListener(listener)
@@ -1617,21 +1574,19 @@ internal fun VideoPlayer(
         )
     }
 
-    LaunchedEffect(sleepTimer, sleepTimer.deadline, exoPlayer) {
-        val deadline = sleepTimer.deadline
-        if (deadline > 0) {
-            delay((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
-            if (sleepTimer.deadline != deadline || !owner.isActive) return@LaunchedEffect
-            sleepTimer.expire()
-            exoPlayer.pause()
-        }
+    LaunchedEffect(sleepTimer, sleepTimer.expired, owner) {
+        if (owner.isActive && sleepTimer.expired) exoPlayer.pause()
     }
 
-    LaunchedEffect(exoPlayer, phase) {
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (owner.isActive && !inPip && owner.items.request === preparationRequest) listener.saveProgress()
+    }
+
+    LaunchedEffect(preparationRequest, phase) {
         if (phase != PlaybackPhase.PLAYING) return@LaunchedEffect
-        while (owner.isActive) {
+        while (owner.isActive && owner.items.request === preparationRequest) {
             delay(5000)
-            if (owner.isActive && exoPlayer.isPlaying) currentOnProgress(exoPlayer.currentPosition, exoPlayer.duration)
+            if (owner.isActive && exoPlayer.isPlaying) listener.saveProgress()
         }
     }
 
@@ -1674,7 +1629,9 @@ internal fun VideoPlayer(
         val start = playbackStartPoint(
             sources, restartToken, resumePositionMs,
             prepared = preparedSources?.let {
-                PlaybackResumePoint(it, appliedRestartToken, exoPlayer.currentPosition, exoPlayer.playWhenReady)
+                val live = owner.items.renderedFrame && !owner.items.terminal
+                PlaybackResumePoint(it, appliedRestartToken, if (live) exoPlayer.currentPosition else resumePositionMs,
+                    exoPlayer.playWhenReady)
             },
             recreation = recreationPoint
         )
@@ -1718,7 +1675,7 @@ internal fun VideoPlayer(
         preparedSources = sources
         exoPlayer.setMediaSource(mediaSource, start.positionMs)
         exoPlayer.prepare()
-        exoPlayer.playWhenReady = start.playWhenReady && !currentSleepTimer.expired
+        exoPlayer.playWhenReady = start.playWhenReady && !currentSleepTimer.blocksAutoplay
     }
 
     LaunchedEffect(audioOffsetMs, exoPlayer) {
@@ -1818,7 +1775,6 @@ internal fun VideoPlayer(
                     player = exoPlayer
                     useController = true
                     setKeepContentOnPlayerReset(true)
-                    keepScreenOn = true
                     setShowSubtitleButton(false)
                     setShowRewindButton(true)
                     setShowFastForwardButton(true)
@@ -1844,6 +1800,7 @@ internal fun VideoPlayer(
             },
             update = { frame ->
                 val view = frame.playerView
+                view.keepScreenOn = playbackActive && phase.keepsScreenOn
                 if (touchLocked || controlsLocked || inPip || !playbackActive) nativeGestures?.cancel()
                 owner.setInputLocked(touchLocked)
                 view.setControllerAnimationEnabled(!inPip && !remote && !device.compact)
@@ -2226,12 +2183,21 @@ private fun EmbedPlayer(
 
     DisposableEffect(Unit) {
         onDispose {
+            webView.webViewClient = WebViewClient()
+            webView.stopLoading()
             webView.loadUrl("about:blank")
             webView.destroy()
         }
     }
 
     AndroidView(factory = { webView }, modifier = modifier)
+}
+
+private fun saveEpisodeProgress(container: AppContainer, anime: Anime, episode: Int, position: Long, duration: Long) {
+    container.watch.saveProgress(anime, episode, position, duration)
+    if (duration > 0 && position >= duration * WATCH_SYNC_COMPLETION_FRACTION) {
+        container.watchSync.record(anime, episode)
+    }
 }
 
 private fun markEpisodeFinished(container: AppContainer, anime: Anime, episode: Int, nextEpisode: Int?) {

@@ -56,8 +56,12 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import com.skianime.app.DeviceProfile
 import com.skianime.app.R
+import com.skianime.app.SkianimeApp
 import com.skianime.app.data.Anime
+import com.skianime.app.data.AudioPreference
+import com.skianime.app.data.DownloadState
 import com.skianime.app.data.Episode
+import com.skianime.app.data.EpisodeDownload
 import com.skianime.app.data.EpisodeSources
 import com.skianime.app.data.PlaybackKind
 import com.skianime.app.data.PlayerTitlePreferences
@@ -339,6 +343,119 @@ class PlayerPanelTest {
         }
         val folder = File(instrumentation.targetContext.getExternalFilesDir(null), "player-ui")
         File(folder, "offline-timing.txt").writeText("$device\nCompose to first frame: ${firstFrame.get()} ms\n")
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun nextOfflineEpisodeRendersAtItsOwnResumePosition() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = instrumentation.targetContext.deviceProfile()
+        val sources = listOf(12, 13).associateWith { number ->
+            val file = File(instrumentation.targetContext.cacheDir, "transition-$number.mp4")
+            instrumentation.context.assets.open("episode.mp4").use { input ->
+                file.outputStream().use { input.copyTo(it) }
+            }
+            EpisodeSources(file.toURI().toString(), "", emptyList(), emptyList(), PlaybackKind.PROGRESSIVE)
+        }
+        val episode = mutableIntStateOf(12)
+        val ended = mutableStateOf(false)
+        var now = 0L
+        val timer = PlaybackSleepTimer { now }
+        val navigation = PlayerNavigation(audio = null, onBack = {}, onEpisodes = {})
+        val starts = mutableListOf<Pair<Int, String?>>()
+        val finishes = mutableListOf<Int>()
+        var failure: String? = null
+        var nextFrameMs = -1L
+        val root = rule.runOnUiThread { rule.activity.findViewById<android.view.ViewGroup>(android.R.id.content) }
+        fun view() = root.descendants.filterIsInstance<RemotePlayerView>().single()
+        fun player() = requireNotNull(view().player)
+        fun awaitPlayback(condition: () -> Boolean) {
+            rule.waitUntil(20_000) {
+                rule.runOnUiThread {
+                    check(failure == null) { "Offline playback failed: $failure" }
+                    check(finishes.size <= 1) { "Unexpected episode completions: $finishes" }
+                    condition()
+                }
+            }
+        }
+        rule.setContent {
+            val number = episode.intValue
+            PlaybackTimerEffect(timer)
+            CompositionLocalProvider(LocalDeviceProfile provides device) {
+                Box(Modifier.fillMaxSize()) {
+                    VideoPlayer(
+                        episodeNumber = number, sources = sources.getValue(number), offline = true,
+                        selectedSubtitle = null, playbackSpeed = 1f, selectedVideoQualityId = null,
+                        onVideoQualitiesChanged = {}, relayUrl = "", relayToken = "", skipIntervals = emptyList(),
+                        autoSkipOpenings = false, autoSkipEndings = false, restartToken = 0,
+                        resumePositionMs = if (number == 12) 22_000L else 8_000L,
+                        onControlsVisible = {}, onProgress = { _, _ -> },
+                        onStarted = {
+                            val current = player()
+                            starts += number to current.currentMediaItem?.localConfiguration?.uri?.toString()
+                            if (number == 13) nextFrameMs = current.currentPosition
+                        },
+                        onFinished = { finishes += number; ended.value = true },
+                        onError = { message, _ -> failure = message }, navigation = navigation,
+                        sleepTimer = timer, touchLocked = ended.value, modifier = Modifier.fillMaxSize()
+                    )
+                    if (ended.value) {
+                        EpisodeEndOverlay(13, onReplay = {}, onNext = {
+                            ended.value = false
+                            episode.intValue = 13
+                        })
+                    }
+                }
+            }
+        }
+        awaitPlayback { ended.value }
+        rule.onNodeWithText("Next episode").assertIsDisplayed().performClick()
+        awaitPlayback { nextFrameMs >= 0 }
+        rule.runOnIdle {
+            assertTrue("Episode 13 first frame at $nextFrameMs ms", nextFrameMs in 8_000L..11_000L)
+        }
+        awaitPlayback { player().let { it.isPlaying && it.currentPosition >= nextFrameMs + 500L } }
+        rule.runOnIdle {
+            assertEquals(listOf(12 to sources.getValue(12).url, 13 to sources.getValue(13).url), starts)
+            assertEquals(listOf(12), finishes)
+            assertFalse(ended.value)
+            assertTrue(view().keepScreenOn)
+            timer.cycle()
+            now = timer.deadline
+        }
+        awaitPlayback { timer.expired && !player().playWhenReady && !view().keepScreenOn }
+        rule.runOnIdle { player().play() }
+        awaitPlayback { !timer.blocksAutoplay && player().isPlaying && view().keepScreenOn }
+    }
+
+    @Test
+    fun activeDownloadUpdatesWithoutLosingTheSelectedFilter() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val container = (context.applicationContext as SkianimeApp).container
+        val entry = EpisodeDownload("test-progress-row", Anime(91, titleRomaji = "Evening Tide"), 13,
+            AudioPreference.SUB, "720p", "file:///test-downloads", state = DownloadState.RUNNING, progress = 12)
+        val store = container.downloads
+        check(store.get(entry.id) == null)
+        store.put(entry)
+        try {
+            rule.setContent {
+                SkianimeTheme {
+                    DownloadsScreen(container, onBack = {}, onPlayOffline = {}, onOpenDetail = {})
+                }
+            }
+            rule.onNodeWithText("Active").performClick().assertIsSelected()
+            rule.onNodeWithText("Downloading · 12%", substring = true).performScrollTo().assertIsDisplayed()
+            rule.runOnIdle { store.update(entry.id) { it.copy(progress = 46, bytes = 42L * 1024 * 1024) } }
+            rule.onNodeWithText("Downloading · 46%", substring = true).performScrollTo().assertIsDisplayed()
+            rule.onNodeWithText("Pause").performScrollTo().assertIsDisplayed()
+            screenshot("downloads-active.png")
+            rule.runOnIdle { store.update(entry.id) { it.copy(state = DownloadState.PAUSED) } }
+            rule.onNodeWithText("Active").assertIsSelected()
+            rule.onNodeWithText("Attention").performClick()
+            rule.onNodeWithText("Paused · 46%", substring = true).performScrollTo().assertIsDisplayed()
+        } finally {
+            store.remove(entry.id)
+        }
     }
 
     @OptIn(UnstableApi::class)

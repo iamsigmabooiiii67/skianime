@@ -31,7 +31,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.skianime.app.AppContainer
 import com.skianime.app.data.UpdateInfo
-import com.skianime.app.data.playableDownload
 import com.skianime.app.ui.theme.LocalDeviceProfile
 import com.skianime.app.ui.theme.AppMotion
 
@@ -44,20 +43,18 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
     val showBar = isTopLevelRoute(route)
-    if (isPlaybackRoute(route)) PlayerWindowEffects()
     var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     val sleepTimer = remember { PlaybackSleepTimer() }
+    if (isPlaybackRoute(route)) {
+        PlayerWindowEffects()
+        PlaybackTimerEffect(sleepTimer)
+    }
     val relayUrl by container.settings.playbackRelayUrl.collectAsStateWithLifecycle()
     val relayToken by container.settings.playbackRelayToken.collectAsStateWithLifecycle()
     val episodeHandoff = remember(relayUrl, relayToken) { EpisodeHandoff() }
     LaunchedEffect(route) {
         if (route?.startsWith("player/") != true) episodeHandoff.clear()
         if (route != null && !isPlaybackRoute(route)) sleepTimer.clear()
-    }
-
-    fun playRoute(id: Int, episode: Int): String {
-        val download = container.downloads.entries.value.playableDownload(id, episode, container.settings.audioPreference.value)
-        return if (download == null) "player/$id/$episode" else "offline/${download.id}"
     }
 
     val configuration = LocalConfiguration.current
@@ -113,7 +110,7 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                     HomeScreen(
                         container = container,
                         onOpen = { navController.navigate("detail/$it") },
-                        onResume = { id, episode -> navController.navigate(playRoute(id, episode)) },
+                        onResume = { id, episode -> navController.navigate("player/$id/$episode") },
                         onOpenLibrary = { navController.navigate("library") },
                         onOpenDownloads = { navController.navigate("downloads") }
                     )
@@ -164,8 +161,8 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                         sleepTimer = sleepTimer,
                         downloadId = entry.arguments?.getString("id").orEmpty(),
                         onBack = { navController.popBackStack() },
-                        onPlayDownload = { id ->
-                            navController.navigate("offline/$id") {
+                        onPlayDownload = { download ->
+                            navController.navigate("offline/${download.id}") {
                                 popUpTo("offline/{id}") { inclusive = true }
                                 launchSingleTop = true
                             }
@@ -182,7 +179,7 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                         animeId = entry.arguments?.getInt("id") ?: 0,
                         onBack = { navController.popBackStack() },
                         onPlay = { anime, episode ->
-                            navController.navigate(playRoute(anime.id, episode))
+                            navController.navigate("player/${anime.id}/$episode")
                         },
                         onOpenAnime = { id -> navController.navigate("detail/$id") }
                     )
@@ -196,7 +193,7 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                     )
                 ) { entry ->
                     val id = entry.arguments?.getInt("id") ?: 0
-                    PlayerScreen(
+                    EpisodePlayback(
                         container = container,
                         handoff = episodeHandoff,
                         sleepTimer = sleepTimer,

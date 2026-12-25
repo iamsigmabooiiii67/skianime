@@ -105,6 +105,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
         val previous = navigation
         navigation = actions
         if (!controlsLocked) row.visibility = View.VISIBLE
+        enableHeaderAction(R.id.tv_audio, actions.onAudio != null && actions.audio != null)
         if (previous == null || previous.audio != actions.audio) {
             val audio = row.findViewById<Button>(R.id.tv_audio)
             audio.text = actions.audio
@@ -113,7 +114,6 @@ internal class RemotePlayerView @JvmOverloads constructor(
         }
         enableHeaderAction(R.id.tv_previous, actions.onPrevious != null)
         enableHeaderAction(R.id.tv_next, actions.onNext != null)
-        enableHeaderAction(R.id.tv_audio, actions.onAudio != null && actions.audio != null)
         if (previous == null) updateHint()
     }
 
@@ -205,6 +205,9 @@ internal class RemotePlayerView @JvmOverloads constructor(
 
     fun setSpeedShortcut(speed: Float, available: Boolean) {
         val button = speedButton ?: return
+        if (remote && !available && button.hasFocus()) {
+            focusControl(bottomControlId(exclude = button.id) ?: id)
+        }
         button.visibility = if (available) View.VISIBLE else View.GONE
         if (!available) return
         val label = speedLabel(speed)
@@ -224,8 +227,8 @@ internal class RemotePlayerView @JvmOverloads constructor(
             handledKeys.clear()
             showController()
         } else if (remote && useController) {
+            showController()
             if (restoreFocus == View.NO_ID) {
-                showController()
                 requestFocus()
             } else {
                 focusControl(if (isFocusableControl(restoreFocus)) restoreFocus else bottomControlId() ?: id)
@@ -289,39 +292,36 @@ internal class RemotePlayerView @JvmOverloads constructor(
             }
             KeyEvent.KEYCODE_DPAD_UP -> focusVertically(down = false)
             KeyEvent.KEYCODE_DPAD_DOWN -> focusVertically(down = true)
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (event.repeatCount == 0) {
-                navigate(navigation?.onPrevious) || seek(current, -1, event)
-            } else {
-                true
-            }
             else -> handlePlaybackKey(event, current, directControl)
         }
     }
 
-    private fun handlePlaybackKey(event: KeyEvent, current: Player, directControl: Boolean): Boolean =
-        when (event.keyCode) {
+    private fun handlePlaybackKey(event: KeyEvent, current: Player, directControl: Boolean): Boolean {
+        if (event.repeatCount != 0) return event.keyCode in handledKeys
+        return when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_A -> {
-                activateControl(event, current, directControl)
+                activateControl(current, directControl)
             }
-            KeyEvent.KEYCODE_BUTTON_START -> activateControl(event, current, directControl = true)
+            KeyEvent.KEYCODE_BUTTON_START -> activateControl(current, directControl = true)
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_CAPTIONS -> {
                 val button = if (event.keyCode == KeyEvent.KEYCODE_MENU) R.id.playback_options else R.id.playback_subtitles
                 showController()
-                event.repeatCount != 0 || (isFocusableControl(button) && findViewById<View>(button).performClick())
+                isFocusableControl(button) && findViewById<View>(button).performClick()
             }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> navigate(navigation?.onPrevious) || seek(current, -1, event)
             KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_BUTTON_R1 -> {
-                event.repeatCount != 0 || onSkipSegment() || navigate(navigation?.onNext)
+                (skipType != null && skipButton?.isEnabled == true && onSkipSegment()) || navigate(navigation?.onNext)
             }
             KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> {
-                event.repeatCount != 0 || navigate(navigation?.onNext)
+                navigate(navigation?.onNext)
             }
             KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD, KeyEvent.KEYCODE_BUTTON_L1 -> {
-                event.repeatCount != 0 || navigate(navigation?.onPrevious)
+                navigate(navigation?.onPrevious)
             }
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B -> {
-                val visible = isControllerVisible() || event.keyCode in handledKeys
-                if (visible && event.repeatCount == 0) {
+                val visible = isControllerVisible()
+                if (visible) {
                     hideController()
                     requestFocus()
                 }
@@ -329,6 +329,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
             }
             else -> false
         }
+    }
 
     private fun navigate(action: (() -> Unit)?): Boolean {
         if (action == null) return false
@@ -348,21 +349,25 @@ internal class RemotePlayerView @JvmOverloads constructor(
         }
     }
 
-    private fun activateControl(event: KeyEvent, current: Player, directControl: Boolean): Boolean {
+    private fun activateControl(current: Player, directControl: Boolean): Boolean {
         if (directControl) {
-            if (event.repeatCount == 0) Util.handlePlayPauseButtonAction(current)
+            Util.handlePlayPauseButtonAction(current)
             showController()
             requestFocus()
             return true
         }
         val focused = findFocus() ?: return false
-        if (!focused.isEnabled || !focused.isClickable) return false
-        if (event.repeatCount == 0) focused.performClick()
+        if (!focused.isEnabled || !focused.isClickable) {
+            requestFocus()
+            return true
+        }
+        focused.performClick()
         return true
     }
 
     private fun focusVertically(down: Boolean): Boolean {
         val focused = findFocus()?.takeIf { it.isShown }?.id ?: id
+        showController()
         val fromHeader = focused in topRow
         val fromAction = focused in bottomRow
         if (focused == id) lastHeader = R.id.tv_episodes
@@ -383,18 +388,17 @@ internal class RemotePlayerView @JvmOverloads constructor(
         return focusControl(target)
     }
 
-    private fun bottomControlId(): Int? = sequenceOf(
+    private fun bottomControlId(exclude: Int = View.NO_ID): Int? = sequenceOf(
         lastAction,
         R.id.playback_options,
         R.id.playback_speed,
         R.id.playback_subtitles,
         MediaIds.id.exo_play_pause
-    ).firstOrNull { isFocusableControl(it) }
+    ).firstOrNull { it != exclude && isFocusableControl(it) }
 
     private fun isFocusableControl(id: Int): Boolean {
-        if (id in topRow && header?.visibility != View.VISIBLE) return false
         val view = findViewById<View>(id)
-        return view?.visibility == View.VISIBLE && view.isEnabled && view.isFocusable
+        return view?.isShown == true && view.isEnabled && view.isFocusable
     }
 
     private fun isControllerVisible(): Boolean = isControllerFullyVisible ||
@@ -416,8 +420,7 @@ internal class RemotePlayerView @JvmOverloads constructor(
         val target = (current.currentPosition + direction * increment).coerceAtLeast(0)
         current.seekTo(if (current.duration > 0) target.coerceAtMost(current.duration) else target)
         timeBar?.setKeyTimeIncrement(increment)
-        showController()
-        timeBar?.requestFocus()
+        focusControl(MediaIds.id.exo_progress)
         onSeek(direction)
         return true
     }

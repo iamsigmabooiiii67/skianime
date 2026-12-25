@@ -4,7 +4,12 @@ import androidx.media3.common.Player
 
 internal enum class PlaybackPhase(val label: String) {
     STARTING("Starting video"), PLAYING("Playing"), PAUSED("Paused"), SEEKING("Seeking"),
-    BUFFERING("Buffering"), WAITING("Waiting for audio focus"), ENDED("Finished"), FAILED("Interrupted")
+    BUFFERING("Buffering"), WAITING("Waiting for audio focus"), ENDED("Finished"), FAILED("Interrupted");
+
+    val keepsScreenOn: Boolean get() = when (this) {
+        PLAYING, STARTING, SEEKING, BUFFERING -> true
+        PAUSED, WAITING, ENDED, FAILED -> false
+    }
 }
 
 /** Monotonic times for one media item. Seeks and focus losses are not network stalls. */

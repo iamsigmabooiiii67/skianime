@@ -129,7 +129,9 @@ internal class PlayerGestures(
         }
         // Ignore the rest of a canceled stream, even if the screen has since unlocked.
         if (!tracking) return true
-        if (holdActive && !settings().holdToSpeed) {
+        if ((holdActive && !settings().holdToSpeed) ||
+            ((pinchSequence || event.pointerCount > 1) && !settings().pinchToZoom)
+        ) {
             cancel()
             return true
         }
@@ -293,12 +295,7 @@ internal class PlayerGestures(
         val appliedDelta = target - position
         if (appliedDelta == 0L) return
         player.seekTo(target)
-        val actualDirection = appliedDelta.compareTo(0L)
-        val seconds = abs(appliedDelta) / 1000L
-        onFeedback(
-            "${if (actualDirection > 0) "+" else "−"}${seconds}s · ${formatPosition(target)}",
-            actualDirection
-        )
+        showSeekFeedback(appliedDelta, target, showSeconds = true)
     }
 
     private fun seekToSwipePosition(dx: Float) {
@@ -311,12 +308,18 @@ internal class PlayerGestures(
             return
         }
         pendingSeekPosition = target
-        val appliedDelta = target - startPosition
-        val direction = appliedDelta.compareTo(0L)
-        onFeedback(
-            "${if (direction > 0) "+" else "−"}${formatPosition(abs(appliedDelta))} · ${formatPosition(target)}",
-            direction
-        )
+        showSeekFeedback(target - startPosition, target, showSeconds = false)
+    }
+
+    private fun showSeekFeedback(delta: Long, target: Long, showSeconds: Boolean) {
+        val distance = abs(delta)
+        val label = when {
+            distance < 1000L -> "<1s"
+            showSeconds -> "${distance / 1000L}s"
+            else -> formatPosition(distance)
+        }
+        val sign = if (delta > 0) "+" else "−"
+        onFeedback("$sign$label · ${formatPosition(target)}", delta.compareTo(0L))
     }
 
     private fun updateBrightness(dy: Float, height: Int) {

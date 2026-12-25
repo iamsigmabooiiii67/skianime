@@ -33,9 +33,8 @@ class MainActivity : ComponentActivity() {
     private val accountCallback = mutableStateOf(0)
     var pipMode by mutableStateOf(false)
         private set
-    private var pipPlayer: Player? = null
+    private val pip = PipPlayback()
     private var enteredPip = false
-    private var resumePlayerOnStart = false
     private var receiverRegistered = false
     private val pipSupported by lazy {
         Build.VERSION.SDK_INT >= 26 && !isTelevision() &&
@@ -43,7 +42,13 @@ class MainActivity : ComponentActivity() {
     }
     private val pipListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            if (player !== pip.player) return
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || player.playWhenReady || player.playerError != null ||
+                player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED
+            ) pip.cancelResume()
             if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
+                events.contains(Player.EVENT_PLAYER_ERROR) ||
+                events.contains(Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED) ||
                 events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) updatePip()
         }
     }
@@ -51,8 +56,11 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) {
             if (!pipMode) return
             when (intent.action) {
-                PIP_PLAY -> pipPlayer?.play()
-                PIP_PAUSE -> pipPlayer?.pause()
+                PIP_PLAY -> pip.player?.play()
+                PIP_PAUSE -> {
+                    pip.cancelResume()
+                    pip.player?.pause()
+                }
             }
         }
     }
@@ -78,21 +86,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    fun attachPipPlayer(player: Player?) {
-        pipPlayer?.removeListener(pipListener)
-        pipPlayer = player
-        if (player == null) resumePlayerOnStart = false
-        if (pipSupported) player?.addListener(pipListener)
+    fun attachPipPlayer(player: Player?, canAutoResume: () -> Boolean = { true }) {
+        pip.player?.removeListener(pipListener)
+        pip.attach(player, canAutoResume)
+        player?.addListener(pipListener)
         updatePip()
     }
 
     fun detachPipPlayer(player: Player) {
-        if (pipPlayer === player) attachPipPlayer(null)
+        if (pip.player === player) attachPipPlayer(null)
     }
 
     private fun updatePip() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !pipSupported) return
-        val player = pipPlayer
+        val player = pip.player
         val playing = player?.playWhenReady == true && player.playbackState != Player.STATE_ENDED
         val action = if (playing) PIP_PAUSE else PIP_PLAY
         val title = if (playing) "Pause" else "Play"
@@ -102,7 +109,7 @@ class MainActivity : ComponentActivity() {
             .setActions(if (player == null) emptyList() else listOf(RemoteAction(
                 Icon.createWithResource(this, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play),
                 title, title, pending)))
-        if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(player != null && playing)
+        if (Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(pip.canAutoEnter())
         try { setPictureInPictureParams(builder.build()) }
         catch (_: IllegalStateException) { /* The window may already be closing. */ }
         catch (_: IllegalArgumentException) { /* Some OEM windows reject PiP parameters. */ }
@@ -113,11 +120,10 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
             Build.VERSION.SDK_INT > Build.VERSION_CODES.R || !pipSupported
         ) return
-        val player = pipPlayer ?: return
-        if (!player.playWhenReady || player.playbackState == Player.STATE_ENDED) return
+        if (!pip.canAutoEnter()) return
         try { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
-        catch (_: IllegalStateException) { player.pause() }
-        catch (_: IllegalArgumentException) { player.pause() }
+        catch (_: IllegalStateException) { /* onStop handles background playback if entry fails. */ }
+        catch (_: IllegalArgumentException) { /* Some OEM windows reject PiP parameters. */ }
     }
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
@@ -125,9 +131,7 @@ class MainActivity : ComponentActivity() {
         pipMode = inPip
         if (inPip) {
             enteredPip = true
-            val resumePlayer = resumePlayerOnStart
-            resumePlayerOnStart = false
-            if (resumePlayer) pipPlayer?.play()
+            pip.resumeIfPending()
         }
     }
 
@@ -142,18 +146,13 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (isChangingConfigurations || isInPictureInPictureMode || pipMode) return
-        val player = pipPlayer
-        resumePlayerOnStart = player?.playWhenReady == true && player.playbackState != Player.STATE_ENDED
-        player?.pause()
+        pip.pauseForStop()
         if (enteredPip) finish()
     }
 
     override fun onStart() {
         super.onStart()
-        if (!isInPictureInPictureMode && resumePlayerOnStart) {
-            resumePlayerOnStart = false
-            pipPlayer?.play()
-        }
+        if (!isInPictureInPictureMode) pip.resumeIfPending()
     }
 
     override fun onDestroy() {
@@ -161,11 +160,10 @@ class MainActivity : ComponentActivity() {
             unregisterReceiver(pipReceiver)
             receiverRegistered = false
         }
-        pipPlayer?.removeListener(pipListener)
-        pipPlayer = null
+        pip.player?.removeListener(pipListener)
+        pip.attach(null)
         pipMode = false
         enteredPip = false
-        resumePlayerOnStart = false
         super.onDestroy()
     }
 

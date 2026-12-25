@@ -94,6 +94,31 @@ class DownloadStoreTest {
     }
 
     @Test
+    fun inventoryIgnoresRunningCountersEvenAcrossDiskSnapshotsButPublishesEveryStateChange() {
+        val store = store()
+        val active = entry("active")
+        val saved = entry("saved", DownloadState.COMPLETE)
+        store.putAll(listOf(active, saved))
+        val before = store.inventory.value
+        repeat(24) { tick ->
+            time += 500L
+            store.update(active.id) { it.copy(progress = tick, bytes = time) }
+            assertSame(before, store.inventory.value)
+        }
+        assertEquals(12_000L, store.get(active.id)?.bytes)
+        assertEquals(10_000L, store().inventory.value.first().bytes)
+
+        store.update(active.id) { it.copy(provider = "test") }
+        assertEquals(store.entries.value, store.inventory.value)
+        store.update(active.id) { it.copy(state = DownloadState.PAUSED) }
+        assertEquals(DownloadState.PAUSED, store.inventory.value.first().state)
+        store.update(active.id) { it.copy(state = DownloadState.COMPLETE, progress = 100) }
+        assertEquals(DownloadState.COMPLETE, store.inventory.value.first().state)
+        store.remove(saved.id)
+        assertEquals(listOf(active.id), store.inventory.value.map { it.id })
+    }
+
+    @Test
     fun recreatedStoreReusesUnchangedEncodings() {
         val original = store()
         original.putAll(listOf(entry("active"), entry("saved", DownloadState.COMPLETE)))
@@ -317,6 +342,7 @@ class DownloadStoreTest {
         })
 
         assertEquals(before, store.get("active"))
+        assertEquals(DownloadState.RUNNING, store.inventory.value.single().state)
         assertEquals(DownloadState.RUNNING, store().get("active")?.state)
         assertEquals(0, store().get("active")?.progress)
         assertEquals(1, prefs.writes)
