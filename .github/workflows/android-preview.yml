@@ -53,7 +53,7 @@ jobs:
             bash scripts/check-ui.sh -Pandroid.testInstrumentationRunnerArguments.expectTv32=true -Pandroid.testInstrumentationRunnerArguments.class=com.skianime.app.ui.PlayerPanelTest
       - name: Upload TV playback checks
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: tv-player-checks
           path: |
@@ -104,7 +104,7 @@ jobs:
 
       - name: Upload test reports
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: source-lookup-test-reports
           path: |
@@ -142,7 +142,7 @@ jobs:
 
       - name: Upload profiles, measurements and R8 mapping
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: release-performance-and-mapping
           path: |
@@ -154,7 +154,7 @@ jobs:
 
       - name: Upload app UI checks and screenshots
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: player-ui-checks
           path: |
@@ -194,7 +194,7 @@ jobs:
           sha256sum "$APK"
 
       - name: Upload APK
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: skianime-universal-release
           path: app/build/outputs/apk/release/*.apk
