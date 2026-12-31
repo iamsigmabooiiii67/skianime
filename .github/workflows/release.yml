@@ -236,7 +236,7 @@ jobs:
           persist-credentials: false
 
       - name: Download verified APK and checksum from this run
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: skianime-universal-release
           path: app/build/outputs/apk/release
