@@ -160,13 +160,7 @@ fun SkianimeRoot(container: AppContainer, initialAnimeId: Int = 0, accountCallba
                         container = container,
                         sleepTimer = sleepTimer,
                         downloadId = entry.arguments?.getString("id").orEmpty(),
-                        onBack = { navController.popBackStack() },
-                        onPlayDownload = { download ->
-                            navController.navigate("offline/${download.id}") {
-                                popUpTo("offline/{id}") { inclusive = true }
-                                launchSingleTop = true
-                            }
-                        }
+                        onBack = { navController.popBackStack() }
                     )
                 }
 

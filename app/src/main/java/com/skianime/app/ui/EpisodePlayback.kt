@@ -77,8 +77,11 @@ internal fun EpisodePlayback(
         }
         val local = selected
         if (local != null) {
-            OfflinePlayerScreen(container, sleepTimer, local.id, onBack,
-                onPlayDownload = { onNextEpisode(it.episode, it.id) }, verifiedOnEntry = local)
+            // The first local switch leaves the original online route. Restoring it
+            // later must not depend on the original download still being present.
+            OfflineEpisode(container, sleepTimer, local.id, onBack, local) { next ->
+                onNextEpisode(next.episode, next.id)
+            }
             return
         }
     }

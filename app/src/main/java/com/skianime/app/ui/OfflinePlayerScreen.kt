@@ -23,11 +23,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +44,6 @@ import com.skianime.app.MainActivity
 import com.skianime.app.R
 import com.skianime.app.data.AudioPreference
 import com.skianime.app.data.PlayerTitlePreferences
-import com.skianime.app.data.EpisodeDownload
 import com.skianime.app.data.preferredSubtitle
 import com.skianime.app.ui.theme.LocalDeviceProfile
 import kotlinx.coroutines.CancellationException
@@ -50,15 +51,34 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-@OptIn(UnstableApi::class)
 @Composable
 internal fun OfflinePlayerScreen(
     container: AppContainer,
     sleepTimer: PlaybackSleepTimer,
     downloadId: String,
+    onBack: () -> Unit
+) {
+    // Keep one back-stack entry while switching episodes. Only the ID survives
+    // recreation: the files and download record must then be verified again.
+    var selectedId by rememberSaveable(downloadId) { mutableStateOf(downloadId) }
+    var verified by remember(downloadId) { mutableStateOf<OfflineDownloadCandidate?>(null) }
+    key(selectedId) {
+        OfflineEpisode(container, sleepTimer, selectedId, onBack, verified) { selection ->
+            verified = selection
+            selectedId = selection.id
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+internal fun OfflineEpisode(
+    container: AppContainer,
+    sleepTimer: PlaybackSleepTimer,
+    downloadId: String,
     onBack: () -> Unit,
-    onPlayDownload: (EpisodeDownload) -> Unit = {},
-    verifiedOnEntry: OfflineDownloadCandidate? = null
+    verifiedOnEntry: OfflineDownloadCandidate?,
+    onSelected: (OfflineDownloadCandidate) -> Unit
 ) {
     val context = LocalContext.current
     val playerScope = rememberCoroutineScope()
@@ -123,7 +143,7 @@ internal fun OfflinePlayerScreen(
         requestedAudio: AudioPreference? = null
     ): Boolean {
         val current = entry ?: return false
-        if (switchingEpisode || screenLocked || leaving) return false
+        if (targetId == downloadId || switchingEpisode || screenLocked || leaving) return false
         switchingEpisode = true
         episodeSwitchError = null
         switchJob = playerScope.launch {
@@ -137,14 +157,14 @@ internal fun OfflinePlayerScreen(
                     } ?: error("That downloaded episode is no longer available")
                 val targetCandidate = target.offlineCandidate()
                     ?: error("That downloaded episode is no longer available")
-                val latestTarget = offlineAvailability.revalidateSelection(targetCandidate) {
+                offlineAvailability.revalidateSelection(targetCandidate) {
                     container.downloads.get(targetId)
                 } ?: error("That download changed or its local media is missing or incomplete")
                 ensureActive()
                 if (leaving) return@launch
                 container.settings.setAudioPreference(target.audio)
                 leaving = true
-                onPlayDownload(latestTarget)
+                onSelected(targetCandidate)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {

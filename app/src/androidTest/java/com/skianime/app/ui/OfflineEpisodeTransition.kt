@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.descendants
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -58,7 +60,7 @@ internal class OfflineEpisodeTransition(private val rule: AndroidComposeTestRule
 
         val folder = File(context.cacheDir, "offline-transition-${UUID.randomUUID()}")
         val visible = mutableStateOf(false)
-        val handoffs = mutableListOf<String>()
+        lateinit var nav: NavHostController
         val timer = PlaybackSleepTimer()
         val root = rule.runOnUiThread { rule.activity.findViewById<ViewGroup>(android.R.id.content) }
         fun download(number: Int): EpisodeDownload {
@@ -75,23 +77,32 @@ internal class OfflineEpisodeTransition(private val rule: AndroidComposeTestRule
             )
         }
 
-        // During navigation both destinations can briefly have a PlayerView. Match
-        // the actual media URI and require a rendered frame, not just a prepared item.
-        fun awaitPlayback(entry: EpisodeDownload, finish: Boolean = false) {
+        // Require the right file, a rendered video frame and playback progress.
+        fun playToEnd(entry: EpisodeDownload) {
             val url = requireNotNull(entry.source).url
-            rule.waitUntil(25_000) {
-                rule.runOnUiThread {
-                    val player = root.descendants.filterIsInstance<RemotePlayerView>()
-                        .mapNotNull { it.player as? ExoPlayer }
-                        .firstOrNull { it.currentMediaItem?.localConfiguration?.uri?.toString() == url }
-                        ?: return@runOnUiThread false
-                    val counters = player.videoDecoderCounters ?: return@runOnUiThread false
-                    counters.ensureUpdated()
-                    if (!player.isPlaying || player.currentPosition <= 0 || player.duration <= 0 ||
-                        counters.renderedOutputBufferCount == 0) return@runOnUiThread false
-                    if (finish) player.seekTo((player.duration - 1_500L).coerceAtLeast(0L))
-                    true
+            var state = "no player"
+            try {
+                rule.waitUntil(25_000) {
+                    rule.runOnUiThread {
+                        val players = root.descendants.filterIsInstance<RemotePlayerView>()
+                            .mapNotNull { it.player as? ExoPlayer }.toList()
+                        state = if (players.isEmpty()) "no player" else "waiting for media change"
+                        val player = players.firstOrNull { it.currentMediaItem?.localConfiguration?.uri?.toString() == url }
+                            ?: return@runOnUiThread false
+                        state = "playback=${player.playbackState}, playWhenReady=${player.playWhenReady}"
+                        val counters = player.videoDecoderCounters ?: return@runOnUiThread false
+                        counters.ensureUpdated()
+                        if (!player.isPlaying || player.currentPosition <= 0 || player.duration <= 0 ||
+                            counters.renderedOutputBufferCount == 0) return@runOnUiThread false
+                        player.seekTo((player.duration - 1_500L).coerceAtLeast(0L))
+                        true
+                    }
                 }
+            } catch (timeout: ComposeTimeoutException) {
+                val actions = listOf("Next episode", "Dismiss", "Cancel", "Retry playback", "Check again").filter {
+                    rule.onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty()
+                }
+                throw AssertionError("Episode ${entry.episode} did not render: $state; visible actions: $actions", timeout)
             }
         }
 
@@ -105,26 +116,21 @@ internal class OfflineEpisodeTransition(private val rule: AndroidComposeTestRule
             visible.value = true
             rule.setContent {
                 if (visible.value) SkianimeTheme {
-                    val nav = rememberNavController()
-                    NavHost(nav, startDestination = "offline/${first.id}") {
+                    nav = rememberNavController()
+                    NavHost(nav, startDestination = "downloads") {
+                        composable("downloads") {}
                         composable("offline/{id}") { destination ->
                             OfflinePlayerScreen(
                                 container, timer, requireNotNull(destination.arguments?.getString("id")),
-                                onBack = { error("Unexpected exit from offline playback") },
-                                onPlayDownload = { selected ->
-                                    handoffs += selected.id
-                                    nav.navigate("offline/${selected.id}") {
-                                        popUpTo("offline/{id}") { inclusive = true }
-                                        launchSingleTop = true
-                                    }
-                                }
+                                onBack = { nav.popBackStack() }
                             )
                         }
                     }
                 }
             }
 
-            awaitPlayback(first, finish = true)
+            rule.runOnIdle { nav.navigate("offline/${first.id}") }
+            playToEnd(first)
             val remote = context.usesPlayerRemote()
             val nextAction = hasText("Next episode")
             rule.waitUntil(20_000) {
@@ -141,8 +147,18 @@ internal class OfflineEpisodeTransition(private val rule: AndroidComposeTestRule
             } else {
                 rule.onNodeWithText("Next episode").assertIsDisplayed().performTouchInput { click() }
             }
-            awaitPlayback(next)
-            rule.runOnIdle { assertEquals(listOf(next.id), handoffs) }
+            rule.waitForIdle()
+            playToEnd(next)
+            rule.waitUntil(20_000) {
+                rule.onAllNodes(if (remote) hasText("Replay") and isFocused() else hasText("Episode finished"))
+                    .fetchSemanticsNodes().size == 1
+            }
+            rule.onNodeWithText("Episode finished").assertIsDisplayed()
+            assertEquals(setOf(12, 13), watch.watchedEpisodes(anime.id))
+            assertTrue(UiDevice.getInstance(instrumentation).pressBack())
+            rule.waitUntil(5_000) {
+                rule.runOnUiThread { nav.currentDestination?.route == "downloads" }
+            }
         } finally {
             // Disposal saves progress. Drain it before removing fixture state and
             // restoring sync; run every cleanup even if an earlier one fails.
