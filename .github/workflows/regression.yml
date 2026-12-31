@@ -30,7 +30,7 @@ jobs:
         run: node --experimental-strip-types --test cloudflare-proxy/test/*.test.mjs
       - name: Test performance gate with synthetic reports
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
