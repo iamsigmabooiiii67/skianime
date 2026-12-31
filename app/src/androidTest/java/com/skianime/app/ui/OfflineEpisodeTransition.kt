@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
+import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
@@ -118,7 +119,7 @@ internal class OfflineEpisodeTransition(private val rule: AndroidComposeTestRule
                 if (visible.value) SkianimeTheme {
                     nav = rememberNavController()
                     NavHost(nav, startDestination = "downloads") {
-                        composable("downloads") {}
+                        composable("downloads") { Text("Downloads") }
                         composable("offline/{id}") { destination ->
                             OfflinePlayerScreen(
                                 container, timer, requireNotNull(destination.arguments?.getString("id")),
@@ -155,10 +156,13 @@ internal class OfflineEpisodeTransition(private val rule: AndroidComposeTestRule
             }
             rule.onNodeWithText("Episode finished").assertIsDisplayed()
             assertEquals(setOf(12, 13), watch.watchedEpisodes(anime.id))
-            assertTrue(UiDevice.getInstance(instrumentation).pressBack())
+            // pressBack() waits for an accessibility window event that an in-app
+            // navigation pop may not send. Check the actual return destination.
+            assertTrue(UiDevice.getInstance(instrumentation).pressKeyCode(KeyEvent.KEYCODE_BACK))
             rule.waitUntil(5_000) {
                 rule.runOnUiThread { nav.currentDestination?.route == "downloads" }
             }
+            rule.onNodeWithText("Downloads").assertIsDisplayed()
         } finally {
             // Disposal saves progress. Drain it before removing fixture state and
             // restoring sync; run every cleanup even if an earlier one fails.

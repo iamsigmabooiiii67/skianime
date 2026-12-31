@@ -98,9 +98,8 @@ internal fun OfflineEpisode(
     val progress = remember(container, downloadId) { EpisodeProgress(container.watch, container.watchSync::record) }
     val candidate = remember(entry) { entry?.offlineCandidate() }
     val source = candidate?.source
-    var playbackPositionMs by remember(downloadId) {
-        mutableLongStateOf(entry?.let { container.watch.resumePosition(it.anime.id, it.episode) } ?: 0L)
-    }
+    var playbackPositionMs by remember(downloadId) { mutableLongStateOf(0L) }
+    var positionReady by remember(downloadId) { mutableStateOf(false) }
     var playbackError by remember(downloadId) { mutableStateOf<String?>(null) }
     var episodeSwitchError by remember(downloadId) { mutableStateOf<String?>(null) }
     var switchingEpisode by remember(downloadId) { mutableStateOf(false) }
@@ -120,7 +119,10 @@ internal fun OfflineEpisode(
     val remote = rememberPlayerRemote()
     LaunchedEffect(downloadId, entry?.anime?.id, entry?.episode) {
         val current = entry ?: return@LaunchedEffect
+        // The outgoing player saves its live position during disposal. Read it
+        // after that commit, before preparing another audio copy of this episode.
         playbackPositionMs = container.watch.resumePosition(current.anime.id, current.episode)
+        positionReady = true
     }
     LaunchedEffect(candidate, availabilityAttempt) {
         if (localMediaAvailable == true) return@LaunchedEffect
@@ -179,12 +181,12 @@ internal fun OfflineEpisode(
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (entry == null || source == null || localMediaAvailable != true || playbackError != null) {
+        if (entry == null || source == null || !positionReady || localMediaAvailable != true || playbackError != null) {
             Column(
                 modifier = Modifier.align(Alignment.Center).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (source != null && localMediaAvailable == null) {
+                if (source != null && (!positionReady || localMediaAvailable == null)) {
                     CircularProgressIndicator(color = PlayerColors.primary, strokeWidth = 3.dp)
                     Text("Checking downloaded files…", color = Color.White, modifier = Modifier.padding(top = 16.dp))
                 } else {

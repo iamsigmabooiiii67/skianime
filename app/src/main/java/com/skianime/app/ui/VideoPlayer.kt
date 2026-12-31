@@ -119,7 +119,6 @@ internal fun VideoPlayer(
                 Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
             }.getOrDefault(0.5f)
     }
-    val savedWindowBrightness = remember(activity) { activity?.window?.attributes?.screenBrightness ?: -1f }
     var gestureBrightness by remember(activity) { mutableFloatStateOf(initialBrightness) }
     val rendererFactory = remember(seekIntervalSeconds, activity) {
         SubtitleRenderers(context, textOffsetUs, audioSyncOffset).apply {
@@ -234,14 +233,6 @@ internal fun VideoPlayer(
                 exoPlayer.removeAnalyticsListener(listener)
                 gesturesRef.getAndSet(null)?.dispose()
                 playerViewRef.getAndSet(null)?.player = null
-            }
-        }
-    }
-
-    DisposableEffect(activity) {
-        onDispose {
-            if (!device.tv) activity?.window?.let { window ->
-                window.attributes = window.attributes.apply { screenBrightness = savedWindowBrightness }
             }
         }
     }

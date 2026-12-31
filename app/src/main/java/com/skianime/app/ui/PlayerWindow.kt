@@ -21,6 +21,7 @@ internal fun PlayerWindowEffects() {
     DisposableEffect(context) {
         val activity = context.findActivity()
         val previousOrientation = activity?.requestedOrientation
+        val previousBrightness = activity?.window?.attributes?.screenBrightness
         val rotate = !context.isTelevision()
         if (rotate) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
@@ -35,6 +36,11 @@ internal fun PlayerWindowEffects() {
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
             if (rotate) {
+                activity?.window?.let { window ->
+                    if (previousBrightness != null && window.attributes.screenBrightness != previousBrightness) {
+                        window.attributes = window.attributes.apply { screenBrightness = previousBrightness }
+                    }
+                }
                 activity?.requestedOrientation =
                     previousOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
