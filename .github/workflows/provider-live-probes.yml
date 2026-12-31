@@ -39,7 +39,7 @@ jobs:
         run: ./gradlew :app:testReleaseUnitTest --tests com.skianime.app.data.ProviderLiveProbeTest --rerun-tasks --no-daemon --stacktrace
       - name: Upload live probe reports
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: provider-live-probe-reports
           path: |
