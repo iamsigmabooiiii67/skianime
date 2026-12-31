@@ -1,10 +1,9 @@
 import { verifiedRegistry, writeRegistry } from "./provider-coverage.mjs";
 import { createProviders } from "../src/providers/index.js";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, PROVIDERS } from "../src/config.js";
 import { createResolver, validateResolveRequest } from "../src/resolver.js";
 import { probeDirectMedia } from "../src/media.js";
 
-const candidateAudio = { anizone: ["sub"], anilight: ["sub", "dub"], "123anime": ["sub", "dub"] };
 const cases = [
   {
     label: "boruto-92",
@@ -28,16 +27,18 @@ const cases = [
   }
 ];
 const config = loadConfig();
-if (Object.values(config.animeOnsen).every(Boolean)) candidateAudio.animeonsen = ["sub"];
-const status = Object.fromEntries(Object.entries(candidateAudio).map(([id, audio]) => [id, { audio }]));
+// Only this standalone verifier tries unverified combinations. Runtime registration
+// still requires a successful, complete coverage report.
+const status = Object.fromEntries(PROVIDERS.filter(p => p.implemented).map(({ id, audio }) => [id, { audio }]));
 const providers = createProviders({ providerStatus: status, animeOnsen: config.animeOnsen });
 config.providerHosts = new Set([...providers.values()].flatMap((provider) => [...provider.siteHosts]));
 const resolver = createResolver({ config, providers });
 const checks = [];
 
 for (const testCase of cases) {
-  for (const [providerId, modes] of Object.entries(candidateAudio)) {
-    for (const mode of modes) {
+  for (const [providerId, provider] of providers) {
+    if (!provider.enabled) continue;
+    for (const mode of provider.verifiedAudio) {
       const start = Date.now();
       try {
         const input = validateResolveRequest({
@@ -57,7 +58,6 @@ for (const testCase of cases) {
           audio: mode,
           elapsedMs: Date.now() - start,
           kind: stream.kind,
-          host: new URL(stream.url).hostname,
           subtitles: resolved.stream.subtitles.length
         };
         checks.push({ providerId, ...check });
@@ -69,7 +69,7 @@ for (const testCase of cases) {
           episode: testCase.episode,
           audio: mode,
           elapsedMs: Date.now() - start,
-          outcome: error.code || "FAILED"
+          outcome: /^[A-Z_]{1,40}$/.test(error.code) ? error.code : "FAILED"
         }));
       }
     }

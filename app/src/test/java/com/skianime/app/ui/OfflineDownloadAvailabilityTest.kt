@@ -23,6 +23,16 @@ import org.junit.Test
 
 class OfflineDownloadAvailabilityTest {
     @Test
+    fun nextDownloadNeverJumpsAGapOrChangesAudio() {
+        val current = download("first").copy(episode = 1)
+        val next = download("second").copy(episode = 2)
+        val gaps = listOf(current, download("third").copy(episode = 3), next.copy(state = DownloadState.PAUSED),
+            next.copy(audio = AudioPreference.DUB), next.copy(anime = Anime(2)))
+        assertNull(gaps.immediateSuccessor(current))
+        assertEquals(next, (gaps + next).immediateSuccessor(current))
+    }
+
+    @Test
     fun onlyCompletedAudioCompatiblePlayableSourcesBecomeCandidates() {
         val complete = download("complete")
         val entries = listOf(

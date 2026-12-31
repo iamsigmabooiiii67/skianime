@@ -56,8 +56,10 @@ internal class WatchSyncStore(context: Context) {
         val id = "${service.name}:$account:${anime.id}"
         val old = _entries.value.firstOrNull { it.id == id }
         val count = listOfNotNull(old?.progress, progress).maxOrNull()
-        if (old != null && old.progress == count) return false
-        val entry = WatchSyncEntry(id, service, account, anime.id, anime.idMal, anime.episodes, count, UUID.randomUUID().toString())
+        val mapping = anime.idMal ?: old?.malId
+        val total = anime.episodes ?: old?.total
+        if (old != null && old.progress == count && old.malId == mapping && old.total == total) return false
+        val entry = WatchSyncEntry(id, service, account, anime.id, mapping, total, count, UUID.randomUUID().toString())
         persist((_entries.value.filterNot { it.id == id } + entry).takeLast(1000))
         return true
     }

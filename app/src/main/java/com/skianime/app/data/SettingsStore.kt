@@ -26,9 +26,13 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     private val retiredRelay = savedRelayUrl.trimEnd('/').equals(RETIRED_RELAY_URL, ignoreCase = true)
     private val activeRelayUrl = savedRelayUrl.takeIf { it.isNotBlank() && !retiredRelay }
         ?: DEFAULT_RELAY_URL
-    internal val sourceApiToken = context.getSystemService(RestrictionsManager::class.java)
+    private val managedKey = context.getSystemService(RestrictionsManager::class.java)
         ?.applicationRestrictions?.getString("source_api_token")?.trim()
         ?.takeIf { value -> value.length <= 4096 && value.all { it.code in 33..126 } }.orEmpty()
+    internal val sourceManaged get() = managedKey.isNotEmpty()
+    internal val sourceApiToken get() = managedKey.ifBlank { accounts.sourceDeviceKey }
+    private val _deviceConnected = MutableStateFlow(accounts.sourceDeviceKey.isNotBlank())
+    internal val deviceConnected = _deviceConnected.asStateFlow()
 
     private val _notificationsEnabled =
         MutableStateFlow(prefs.getBoolean(KEY_NOTIFICATIONS, true))
@@ -66,7 +70,7 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
     private val _playbackRelayToken =
         MutableStateFlow(
             when {
-                activeRelayUrl == DEFAULT_RELAY_URL && sourceApiToken.isNotEmpty() -> sourceApiToken
+                activeRelayUrl == DEFAULT_RELAY_URL -> sourceApiToken
                 retiredRelay || savedRelayUrl.isBlank() -> ""
                 else -> prefs.getString(KEY_RELAY_TOKEN, "").orEmpty()
             }
@@ -232,6 +236,13 @@ class SettingsStore(context: Context, val accounts: AccountStore = AccountStore(
             .apply()
         _playbackRelayUrl.value = url
         _playbackRelayToken.value = token
+    }
+
+    internal fun replaceDeviceKey(value: String) {
+        check(!sourceManaged)
+        accounts.replaceSourceDeviceKey(value)
+        if (_playbackRelayUrl.value == DEFAULT_RELAY_URL) _playbackRelayToken.value = value
+        _deviceConnected.value = value.isNotBlank()
     }
 
     fun setDownloadFolderUri(value: String) {

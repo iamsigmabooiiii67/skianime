@@ -6,7 +6,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { loadConfig, PROVIDERS, publicProvider } from "./config.js";
 import { AppError, errorResponse } from "./errors.js";
-import { checkBearer } from "./security.js";
+import { checkBearer, checkDeviceKey } from "./security.js";
 import { createProviders } from "./providers/index.js";
 import { createResolver, validateResolveRequest } from "./resolver.js";
 import { copyUpstreamHeaders, fetchRelayResource } from "./relay.js";
@@ -147,7 +147,8 @@ export function createApp({
       sendJson(response, 200, { ok: true, configured: config.configured }, requestId);
       return;
     }
-    if (protectedPath && !checkBearer(request, config.token)) {
+    const deviceAccess = protectedPath && checkDeviceKey(request, config);
+    if (protectedPath && !deviceAccess && !checkBearer(request, config.token)) {
       sendJson(response, 401, { error: { code: "UNAUTHORIZED", message: "Authentication required", retryable: false } }, requestId);
       return;
     }
@@ -179,6 +180,10 @@ export function createApp({
       return;
     }
 
+    if (path === "/api/v1/access" && request.method === "GET") {
+      sendJson(response, 200, { deviceAccess }, requestId);
+      return;
+    }
     if (path === "/api/v1/providers" && request.method === "GET") {
       const registered = new Map([...providers.values()].filter((provider) => provider.implemented !== false && provider.enabled !== false).map((provider) => [provider.id, provider]));
       sendJson(response, 200, { providers: PROVIDERS.filter((provider) => provider.implemented && registered.has(provider.id)).map((provider) => publicProvider({ ...provider, audio: registered.get(provider.id).verifiedAudio || provider.audio })) }, requestId);

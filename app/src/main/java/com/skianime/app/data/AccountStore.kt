@@ -38,6 +38,8 @@ internal data class LoginAttempt(val login: PendingLogin, val version: Long)
 
 class AccountStore(context: Context, private val vault: AccountVault = AccountVault(context)) {
     private val saved = vault.read()
+    @Volatile internal var sourceDeviceKey: String = saved.optString("sourceDeviceKey")
+        private set
     private var pending = saved.optJSONObject("pending")?.let { json ->
         TrackService.entries.firstOrNull { it.name == json.optString("service") }?.let { service ->
             PendingLogin(service, json.optString("state"), json.optString("verifier"), json.optLong("created"))
@@ -62,6 +64,12 @@ class AccountStore(context: Context, private val vault: AccountVault = AccountVa
     val malUser = _malUser.asStateFlow()
 
     fun session(service: TrackService): AccountSession? = _sessions.value[service]
+
+    @Synchronized
+    internal fun replaceSourceDeviceKey(value: String) {
+        persist(_sessions.value, pending, value)
+        sourceDeviceKey = value
+    }
 
     @Synchronized
     internal fun snapshot(service: TrackService): AccountSnapshot = AccountSnapshot(session(service), versions.getValue(service))
@@ -164,8 +172,9 @@ class AccountStore(context: Context, private val vault: AccountVault = AccountVa
         _malUser.value = updated[TrackService.MAL]?.userName.orEmpty()
     }
 
-    private fun persist(sessions: Map<TrackService, AccountSession>, login: PendingLogin?) {
+    private fun persist(sessions: Map<TrackService, AccountSession>, login: PendingLogin?, deviceKey: String = sourceDeviceKey) {
         val json = JSONObject()
+        if (deviceKey.isNotBlank()) json.put("sourceDeviceKey", deviceKey)
         sessions.forEach { (service, session) ->
             json.put(
                 service.name,

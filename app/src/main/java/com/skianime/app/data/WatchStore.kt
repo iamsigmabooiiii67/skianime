@@ -27,10 +27,11 @@ data class ContinueEntry(
     )
 }
 
-class WatchStore(context: Context) {
-    private val prefs =
-        context.applicationContext.getSharedPreferences("skianime_watch", Context.MODE_PRIVATE)
+class WatchStore internal constructor(private val table: LocalTable) {
+    constructor(context: Context) : this(LocalPersistence.table(context, LocalCollection.WATCH))
 
+    private var watchedValues = table.initial - KEY_CONTINUE
+    private var continueJson = table.initial[KEY_CONTINUE]
     private val watchedCache = mutableMapOf<Int, MutableSet<Int>>()
     private val _continueWatching = MutableStateFlow(loadContinue())
     val continueWatching: StateFlow<List<ContinueEntry>> = _continueWatching.asStateFlow()
@@ -41,7 +42,7 @@ class WatchStore(context: Context) {
     @Synchronized
     fun watchedEpisodes(animeId: Int): Set<Int> {
         watchedCache[animeId]?.let { return it.toSet() }
-        val raw = prefs.getString(watchedKey(animeId), null) ?: return emptySet()
+        val raw = watchedValues[watchedKey(animeId)] ?: return emptySet()
         val set = raw.split(',').mapNotNull { it.toIntOrNull() }.toMutableSet()
         watchedCache[animeId] = set
         return set.toSet()
@@ -49,13 +50,16 @@ class WatchStore(context: Context) {
 
     @Synchronized
     fun setEpisodeWatched(animeId: Int, episode: Int, watched: Boolean) {
+        val key = watchedKey(animeId)
         val set = watchedCache.getOrPut(animeId) {
-            prefs.getString(watchedKey(animeId), null)
+            watchedValues[key]
                 ?.split(',')?.mapNotNull { it.toIntOrNull() }?.toMutableSet()
                 ?: mutableSetOf()
         }
-        if (watched) set.add(episode) else set.remove(episode)
-        prefs.edit().putString(watchedKey(animeId), set.sorted().joinToString(",")).apply()
+        val changed = if (watched) set.add(episode) else set.remove(episode)
+        if (!changed && key in watchedValues) return
+        watchedValues = watchedValues + (key to set.sorted().joinToString(","))
+        persist()
     }
 
     @Synchronized
@@ -93,6 +97,7 @@ class WatchStore(context: Context) {
     @Synchronized
     fun clearProgress(animeId: Int) {
         val updated = _continueWatching.value.filterNot { it.animeId == animeId }
+        if (updated.size == _continueWatching.value.size) return
         persistContinue(updated)
         _continueWatching.value = updated
     }
@@ -103,7 +108,7 @@ class WatchStore(context: Context) {
     }
 
     private fun loadContinue(): List<ContinueEntry> {
-        val raw = prefs.getString(KEY_CONTINUE, null) ?: return emptyList()
+        val raw = continueJson ?: return emptyList()
         return try {
             checkWatchBackupSize(raw)
             val array = JSONArray(raw)
@@ -128,18 +133,23 @@ class WatchStore(context: Context) {
     }
 
     private fun persistContinue(entries: List<ContinueEntry>) {
-        prefs.edit().putString(KEY_CONTINUE, WatchBackupFormat.encodeContinue(entries)).apply()
+        continueJson = WatchBackupFormat.encodeContinue(entries)
+        persist()
+    }
+
+    private fun persist() = run {
+        // A pending progress save must include any preceding episode or import edits.
+        val watched = watchedValues
+        val queue = continueJson
+        table.save { if (queue == null) watched else watched + (KEY_CONTINUE to queue) }
     }
 
     /** Everything this store owns, so progress can survive an uninstall. */
     @Synchronized
     fun export(): String {
         val watched = JSONObject()
-        for ((key, value) in prefs.all) {
-            if (key == KEY_CONTINUE || key.startsWith(PREFIX_WATCHED)) {
-                watched.put(key, value?.toString().orEmpty())
-            }
-        }
+        for ((key, value) in watchedValues) watched.put(key, value)
+        continueJson?.let { watched.put(KEY_CONTINUE, it) }
         return JSONObject()
             .put("version", WatchBackupFormat.VERSION)
             .put("watched", watched)
@@ -148,17 +158,21 @@ class WatchStore(context: Context) {
 
     fun import(raw: String, checkCancelled: () -> Unit = {}): Int {
         val parsed = WatchBackupFormat.parse(raw, checkCancelled)
-        synchronized(this) {
+        val saved = synchronized(this) {
             checkCancelled()
             if (parsed.values.isEmpty()) return 0
-            val editor = prefs.edit()
-            parsed.values.forEach { (key, value) -> editor.putString(key, value) }
-            editor.apply()
+            watchedValues = watchedValues + (parsed.values - KEY_CONTINUE)
+            parsed.values[KEY_CONTINUE]?.let { continueJson = it }
             watchedCache.clear()
+            val pending = persist()
             parsed.continueWatching?.let { _continueWatching.value = it }
+            pending
         }
+        saved.awaitOnWorker()
         return parsed.values.size
     }
+
+    internal fun flush() = table.flush()
 
     private fun watchedKey(animeId: Int) = "$PREFIX_WATCHED$animeId"
 }

@@ -35,11 +35,13 @@ data class ProxyProvider(
 }
 
 class SourceProxyApi(
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     baseUrl: String = SOURCE_PROXY_URL,
     private val health: ProviderHealth? = null,
-    private val apiToken: String = ""
+    apiToken: String = "",
+    private val tokenProvider: () -> String = { apiToken }
 ) {
+    private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
     private val base = baseUrl.toHttpUrl()
     private val json = Json {
         ignoreUnknownKeys = true
@@ -51,6 +53,23 @@ class SourceProxyApi(
     @Volatile private var catalog: List<ProxyProvider> = emptyList()
 
     @Volatile private var catalogUpdatedAt = 0L
+    @Volatile private var rejectedAt = 0L
+    val needsAccess: Boolean get() = rejectedAt != 0L && System.nanoTime() - rejectedAt < CATALOG_CACHE_NS
+
+    internal suspend fun verifyDeviceKey(value: String): Unit = withContext(Dispatchers.IO) {
+        require(DEVICE_KEY.matches(value)) { "Invalid device key format" }
+        withSourceRequests {
+            val access = decode<AccessResponse>(request("api/v1/access", value), checkingKey = true)
+            if (!access.deviceAccess) throw IOException("Device key was not accepted")
+        }
+    }
+
+    internal suspend fun resetAccess() = catalogMutex.withLock {
+        catalog = emptyList()
+        catalogUpdatedAt = 0L
+        rejectedAt = 0L
+        names.clear()
+    }
 
     fun options(audio: AudioPreference): List<SourceOption> = catalog.filter { it.supports(audio) }
         .map { provider ->
@@ -86,7 +105,7 @@ class SourceProxyApi(
         concurrency: Int = 2
     ): EpisodeSources = withContext(Dispatchers.IO) {
         if (providerId.equals("anihq", true)) throw IOException("Unsupported source")
-        if (providerId == null && apiToken.isBlank()) {
+        if (providerId == null && tokenProvider().isBlank()) {
             val available = providers().filter { it.supports(audio) && it.id !in excludeProviderIds }
             val ordered = health?.order(available.map { it.key }, audio) ?: available.map { it.key }
             return@withContext firstSource(
@@ -187,14 +206,23 @@ class SourceProxyApi(
         return Subtitle(subtitleUrl, label, language, isDefault, format)
     }
 
-    private fun request(path: String): Request.Builder = Request.Builder()
+    private fun request(path: String, apiToken: String = tokenProvider()): Request.Builder = Request.Builder()
         .url(base.newBuilder().addPathSegments(path).build())
         .header("Accept", "application/json")
         .header("User-Agent", SOURCE_PROXY_USER_AGENT)
         .apply { if (apiToken.isNotBlank()) header("Authorization", "Bearer $apiToken") }
 
-    private inline fun <reified T> decode(request: Request.Builder): T {
-        val text = client.newCall(request.build()).executeSource().use { response ->
+    private inline fun <reified T> decode(request: Request.Builder, checkingKey: Boolean = false): T {
+        val outgoing = request.build()
+        val text = client.newCall(outgoing).executeSource().use { response ->
+            val active = tokenProvider().takeIf { it.isNotBlank() }?.let { "Bearer $it" }
+            if (!checkingKey && outgoing.header("Authorization") == active) {
+                if (response.code == 401) {
+                    rejectedAt = System.nanoTime()
+                    catalog = emptyList()
+                    catalogUpdatedAt = 0L
+                } else if (response.isSuccessful) rejectedAt = 0L
+            }
             val body = response.sourceText()
             if (!response.isSuccessful) {
                 val code = try {
@@ -224,10 +252,14 @@ class SourceProxyApi(
     }
 
     private companion object {
+        val DEVICE_KEY = Regex("skd_[A-Za-z0-9_-]{32}")
         const val CATALOG_CACHE_NS = 60_000_000_000L
         const val MAX_ERROR_CODE_LENGTH = 64
     }
 }
+
+@Serializable
+private data class AccessResponse(val deviceAccess: Boolean)
 
 @Serializable
 private data class ProviderResponse(val providers: List<ProxyProvider>)

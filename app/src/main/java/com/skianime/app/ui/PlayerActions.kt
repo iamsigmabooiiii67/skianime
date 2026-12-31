@@ -1,5 +1,6 @@
 package com.skianime.app.ui
 
+import android.view.KeyEvent
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -36,6 +37,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -46,14 +51,43 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.skianime.app.R
 
 @Composable
 internal fun Modifier.initialPlayerFocus(): Modifier {
     if (!rememberPlayerRemote()) return this
     val focus = remember { FocusRequester() }
-    LaunchedEffect(focus) { focus.requestFocus() }
+    RequestRemoteFocus(focus)
     return focusRequester(focus)
+}
+
+@Composable
+private fun RequestRemoteFocus(focus: FocusRequester) {
+    val input = LocalInputModeManager.current
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focus, windowFocused) {
+        if (windowFocused) {
+            // Some remotes leave Android in touch mode after a mouse or air-pointer click.
+            input.requestInputMode(InputMode.Keyboard)
+            focus.requestFocus()
+        }
+    }
+}
+
+// Handle OK on the focused action before Media3 or the platform translates it to play/pause.
+// A held key must not activate a second action when the prompt changes.
+private fun Modifier.remoteSelect(onClick: () -> Unit) = onPreviewKeyEvent { event ->
+    val key = event.nativeKeyEvent
+    when (key.keyCode) {
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+        KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_A -> {
+            if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) onClick()
+            true
+        }
+        else -> false
+    }
 }
 
 @Composable
@@ -69,7 +103,7 @@ internal fun PlayerAction(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        modifier = modifier.semantics { role = Role.Button },
+        modifier = modifier.remoteSelect(onClick).semantics { role = Role.Button },
         shape = RoundedCornerShape(14.dp),
         color = if (primary) PlayerColors.primary else PlayerColors.surfaceContainer,
         contentColor = if (primary) PlayerColors.onPrimary else PlayerColors.onSurface,
@@ -83,7 +117,6 @@ internal fun PlayerAction(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EpisodeEndCard(
     title: String,
@@ -92,15 +125,43 @@ internal fun EpisodeEndCard(
     countdown: Int,
     onReplay: () -> Unit,
     onNext: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onBack: () -> Unit
 ) {
-    val focus = remember { FocusRequester() }
     val tv = rememberPlayerRemote()
-    LaunchedEffect(tv, nextEpisode) { if (tv) focus.requestFocus() }
+    if (tv) {
+        // A separate window keeps a native PlayerView from taking remote input back
+        // during the final controller hide, focus changes, or a decoder teardown.
+        Dialog(onDismissRequest = onBack, properties = DialogProperties(
+            usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false
+        )) {
+            EpisodeEndContent(title, nextEpisode, remaining, countdown, onReplay, onNext, onCancel, tv = true)
+        }
+    } else {
+        EpisodeEndContent(title, nextEpisode, remaining, countdown, onReplay, onNext, onCancel, tv = false)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EpisodeEndContent(
+    title: String, nextEpisode: Int?, remaining: Int?, countdown: Int,
+    onReplay: () -> Unit, onNext: () -> Unit, onCancel: () -> Unit, tv: Boolean
+) {
+    val focus = remember(nextEpisode) { FocusRequester() }
+    if (tv) RequestRemoteFocus(focus)
     val shade = remember {
         Brush.verticalGradient(listOf(Color(0x3807060E), Color(0xB807060E), Color(0xFF07060E)))
     }
-    Box(Modifier.fillMaxSize().background(shade).safeDrawingPadding(), contentAlignment = Alignment.BottomStart) {
+    Box(Modifier.fillMaxSize().background(shade).safeDrawingPadding().onPreviewKeyEvent { event ->
+        val key = event.nativeKeyEvent
+        if (nextEpisode == null || (key.keyCode != KeyEvent.KEYCODE_MEDIA_NEXT &&
+                key.keyCode != KeyEvent.KEYCODE_CHANNEL_UP && key.keyCode != KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD)) {
+            return@onPreviewKeyEvent false
+        }
+        if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) onNext()
+        true
+    }, contentAlignment = Alignment.BottomStart) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(
                 horizontal = dimensionResource(R.dimen.player_gutter),

@@ -17,6 +17,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -63,6 +66,21 @@ class AppNavigationTest {
         }
         assertEquals(listOf("home", "catalog", "calendar", "search", "settings"), visited)
         screenshot("navigation-dock-dark.png")
+    }
+
+    @Test
+    fun releaseYearPickerOffersUpcomingAndOlderShowsAndCanReset() {
+        val selected = mutableStateOf<Int?>(null)
+        rule.setContent { SearchYearFilter(selected.value) { selected.value = it } }
+        rule.onNodeWithText("Any year").performClick()
+        val upcoming = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 1
+        rule.onNodeWithText(upcoming.toString()).assertIsDisplayed()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("1998"))
+        rule.onNodeWithText("1998").performClick()
+        rule.runOnIdle { assertEquals(1998, selected.value) }
+        rule.onNodeWithText("1998").performClick()
+        rule.onNodeWithText("Any year").performClick()
+        rule.runOnIdle { assertEquals(null, selected.value) }
     }
 
     @Test

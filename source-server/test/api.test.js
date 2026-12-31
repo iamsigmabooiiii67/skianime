@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "../src/server.js";
 import { loadConfig } from "../src/config.js";
 
@@ -105,6 +106,27 @@ test("health is public and provider/resolve/proxy routes require bearer authenti
   assert.equal(query.status, 400);
   const invalidToken = await fetch(`${base}/api/v1/providers`, { headers: { Authorization: "Bearer invalid", "User-Agent": APP_USER_AGENT } });
   assert.equal(invalidToken.status, 401);
+});
+
+test("device access is verified separately, revocable, and requires a configured service", async t => {
+  const device = `skd_${randomBytes(24).toString("base64url")}`;
+  const hash = createHash("sha256").update(device).digest("hex");
+  const options = loadConfig({ SOURCE_PROXY_TOKEN: TOKEN, SOURCE_DEVICE_KEY_HASHES: hash });
+  const { server, base } = await start({ config: options });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const get = (path, key) => fetch(`${base}/api/v1/${path}`, {
+    headers: { "User-Agent": APP_USER_AGENT, Authorization: `Bearer ${key}` }
+  });
+  assert.deepEqual(await (await get("access", device)).json(), { deviceAccess: true });
+  assert.deepEqual(await (await get("access", TOKEN)).json(), { deviceAccess: false });
+  assert.equal((await get("providers", device)).status, 200);
+  assert.equal((await get("providers", hash)).status, 401);
+  options.deviceKeyHashes.clear();
+  assert.equal((await get("providers", device)).status, 401);
+  options.deviceKeyHashes.add(hash);
+  options.token = "";
+  assert.equal((await get("access", device)).status, 401);
+  assert.throws(() => loadConfig({ SOURCE_DEVICE_KEY_HASHES: device }), /digests/);
 });
 
 test("a legacy public configuration with no source token fails closed", async (t) => {

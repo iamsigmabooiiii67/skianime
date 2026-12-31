@@ -76,6 +76,42 @@ class SourceProxyApiTest {
     }
 
     @Test
+    fun deviceAccessCanBeAddedAndRemovedWithoutRecreatingTheClient() = runBlocking {
+        var active = ""
+        val device = "skd_" + java.util.UUID.randomUUID().toString().replace("-", "")
+        val source = SourceProxyApi(OkHttpClient(), server.url("/").toString(), tokenProvider = { active })
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
+        assertTrue(runCatching { source.providers() }.isFailure)
+        assertTrue(source.needsAccess)
+        assertNull(server.takeRequest().getHeader("Authorization"))
+        server.enqueue(MockResponse().setBody("""{"deviceAccess":true}"""))
+        source.verifyDeviceKey(device)
+        val check = server.takeRequest()
+        assertEquals("/api/v1/access", check.path)
+        assertTrue(check.getHeader("Authorization") == "Bearer $device")
+        active = device
+        source.resetAccess()
+        assertFalse(source.needsAccess)
+        server.enqueue(MockResponse().setBody("""{"providers":[]}"""))
+        source.providers()
+        assertTrue(server.takeRequest().getHeader("Authorization") == "Bearer $device")
+        active = ""
+        source.resetAccess()
+        server.enqueue(MockResponse().setBody("""{"providers":[]}"""))
+        source.providers()
+        assertNull(server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test
+    fun unverifiedDeviceKeyIsRejectedWithoutFollowingARedirect() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", server.url("/other")))
+        val key = "skd_" + java.util.UUID.randomUUID().toString().replace("-", "")
+        assertTrue(runCatching { api.verifyDeviceKey(key) }.isFailure)
+        assertEquals(1, server.requestCount)
+        assertFalse(api.needsAccess)
+    }
+
+    @Test
     fun managedApiUsesOneServerLookupAndHeadersForBothEndpoints() = runBlocking {
         val managed = SourceProxyApi(OkHttpClient(), server.url("/").toString(), apiToken = "fixture-token")
         server.enqueue(MockResponse().setBody("""{"providers":[]}"""))

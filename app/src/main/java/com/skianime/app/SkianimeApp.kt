@@ -25,7 +25,7 @@ import com.skianime.app.data.AniZoneProvider
 import com.skianime.app.data.AnikotoProvider
 import com.skianime.app.data.AnimeRepository
 import com.skianime.app.data.EpisodeNotifier
-import com.skianime.app.data.DownloadStore
+import com.skianime.app.data.LocalStores
 import com.skianime.app.data.MediaRoutes
 import com.skianime.app.data.PlaybackCache
 import com.skianime.app.data.MalApi
@@ -37,11 +37,12 @@ import com.skianime.app.data.OneTwoThreeAnimeProvider
 import com.skianime.app.data.SettingsStore
 import com.skianime.app.data.SourceProxyApi
 import com.skianime.app.data.UpdateChecker
-import com.skianime.app.data.WatchStore
 import com.skianime.app.data.WatchSync
 import okhttp3.OkHttpClient
 import okhttp3.Call
 import okhttp3.EventListener
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 class SkianimeApp : Application(), ImageLoaderFactory {
@@ -103,12 +104,15 @@ class SkianimeApp : Application(), ImageLoaderFactory {
 }
 
 class AppContainer(private val context: Context) {
+    private val local = LocalStores(context)
+    val localReady = local.ready
+    val localFailed = local.failed
+    val watch get() = local.watch
+    val library get() = local.library
+    val downloads get() = local.downloads
     val diagnostics = (context.applicationContext as SkianimeApp).diagnostics
     val settings = SettingsStore(context)
     val playerTitlePreferences = com.skianime.app.data.PlayerTitlePreferencesStore(context)
-    val watch = WatchStore(context)
-    val library = com.skianime.app.data.LocalLibraryStore(context)
-    val downloads = DownloadStore(context)
     val playbackCache = PlaybackCache(context, settings.playbackCacheMb.value)
 
     private val client = OkHttpClient.Builder()
@@ -133,7 +137,15 @@ class AppContainer(private val context: Context) {
     private val mal = MalApi(client, settings, malTokens)
     val watchSync = WatchSync(context, settings, anilist, mal)
     val accounts = AccountOAuth(settings.accounts, anilist, mal, malTokens)
-    internal val pairing = PairingApi(client, apiToken = settings.sourceApiToken)
+    internal val pairing = PairingApi(client, tokenProvider = { settings.sourceApiToken })
+    private val sourceApi = SourceProxyApi(sourceClient, health = settings.providerHealth,
+        tokenProvider = { settings.sourceApiToken })
+
+    internal suspend fun setSourceDeviceKey(value: String) = withContext(Dispatchers.IO) {
+        if (value.isNotEmpty()) sourceApi.verifyDeviceKey(value)
+        settings.replaceDeviceKey(value)
+        sourceApi.resetAccess()
+    }
     private val anizone = AniZoneProvider(sourceClient)
     private val anilight = AniLightProvider(sourceClient)
     private val anikoto = AnikotoProvider(sourceClient)
@@ -162,7 +174,7 @@ class AppContainer(private val context: Context) {
         anvProvider = anv,
         oneTwoThree = oneTwoThree,
         settings = settings,
-        sourceProxy = SourceProxyApi(sourceClient, health = settings.providerHealth, apiToken = settings.sourceApiToken)
+        sourceProxy = sourceApi
     )
 
     fun checkNewEpisodesNow() {

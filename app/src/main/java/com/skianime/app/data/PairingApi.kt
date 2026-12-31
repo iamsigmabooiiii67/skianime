@@ -12,12 +12,13 @@ import org.json.JSONObject
 internal class PairingApi(
     client: OkHttpClient,
     private val endpoint: String = "$SOURCE_PROXY_URL/api/v1/pair",
-    private val apiToken: String = ""
+    private val tokenProvider: () -> String = { "" }
 ) {
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
     suspend fun request(action: String, body: JSONObject, secret: String = ""): JSONObject = withContext(Dispatchers.IO) {
         withSourceRequests {
+            val apiToken = tokenProvider()
             val request = Request.Builder().url("$endpoint/$action")
                 .header("User-Agent", SOURCE_PROXY_USER_AGENT)
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
@@ -30,8 +31,11 @@ internal class PairingApi(
                     }
                 }.build()
             client.newCall(request).executeSource().use { response ->
-                if (!response.isSuccessful) throw IOException(if (response.code == 429)
-                    "Too many pairing attempts. Wait a minute and try again." else "Pairing expired or was declined. Create a new code.")
+                if (!response.isSuccessful) throw IOException(when (response.code) {
+                    401 -> "Check Source access in Settings and start pairing again."
+                    429 -> "Too many pairing attempts. Wait a minute and try again."
+                    else -> "Pairing expired or was declined. Create a new code."
+                })
                 val source = response.body?.source() ?: throw IOException("Empty pairing response")
                 source.request(64_001)
                 if (source.buffer.size > 64_000) throw IOException("Invalid pairing response")

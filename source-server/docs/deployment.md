@@ -8,6 +8,7 @@ Use the following settings in `/etc/skianime-source.env`. Supply the token throu
 
 ```dotenv
 SOURCE_PROXY_TOKEN=
+SOURCE_DEVICE_KEY_HASHES=
 HOST=127.0.0.1
 PORT=4124
 PUBLIC_BASE_URL=https://api.banime.top
@@ -52,6 +53,7 @@ curl --fail -H 'User-Agent: ski-animeapp/1.1' https://api.banime.top/api/health
 | Method and path | Behavior |
 |---|---|
 | `GET /api/health` | Public configuration status |
+| `GET /api/v1/access` | Validate an operator-issued device key; returns `deviceAccess: true` only for a registered device |
 | `GET /api/v1/providers` | Verified providers with `id`, `name`, `audio`, `languages` and `implemented` |
 | `POST /api/v1/resolve` | Resolve one exact episode, optionally pinning a provider |
 | `GET`, `HEAD /api/proxy` | Pass `url` and `referer` as encoded query values. Supports byte ranges and HLS children. |
@@ -73,7 +75,11 @@ Status codes include 400 for invalid input, 401 for missing or invalid authoriza
 
 ## Android settings
 
-Provision `source_api_token` through Android managed app configuration for `com.skianime.app` and restart the app. Use the same value as `SOURCE_PROXY_TOKEN`. Keep it out of APKs, source control and URLs. Verify provisioning on phones and TVs before replacing a public deployment. Unprovisioned installations can still use on-device providers, but this server rejects their catalog, pairing and relay calls.
+For managed devices, provision `source_api_token` through Android managed app configuration for `com.skianime.app` and restart the app. Managed configuration takes precedence. Keep keys out of APKs, source control, logs and URLs.
+
+For an unmanaged phone or TV, generate a unique key in a private secret manager: prefix `skd_` followed by 24 cryptographically random bytes encoded as unpadded base64url (32 characters). Store the lowercase hexadecimal SHA-256 digest of the complete ASCII key, including the prefix, in `SOURCE_DEVICE_KEY_HASHES` (comma-separated). This optional list is active only when `SOURCE_PROXY_TOKEN` is also configured. Restart the staged service to load changes. Deliver only the individual key privately to its device, never the service credential. Under **Settings → Source access**, choose **Add device key**. The app verifies the key before storing it. Remove a digest and restart the service to revoke access. Removing the key in Settings clears the device copy.
+
+Verify provisioning on phones and TVs before replacing a public deployment. Without credentials the app can still use on-device providers; protected endpoints require access.
 
 ```kotlin
 val request = Request.Builder()
@@ -95,6 +101,6 @@ Apply the same authorization and User-Agent to each request to this relay, inclu
 
 ## Updates and verification
 
-Stage the source in a separate directory and run `npm test`. Load the service environment without printing it, then run `node scripts/probe-providers.mjs --write` on the target host. Each provider and audio combination must pass at least two distinct titles. At least two providers must qualify, with Sub and Dub coverage across the registry for every case (Boruto 92, Naruto 1, Demon Slayer 1 and Cowboy Bebop 2). A failed probe leaves the old file intact. Review `src/provider-status.json` before copying the staged source into place.
+Stage the source in a separate directory and run `npm test`. Load the service environment without printing it, then run `node scripts/probe-providers.mjs --write` on the target host. The verifier tries every configured adapter and its supported audio modes. Each provider and audio combination must pass at least two distinct titles. At least two providers must qualify, with Sub and Dub coverage across the registry for every case (Boruto 92, Naruto 1, Demon Slayer 1 and Cowboy Bebop 2). A failed probe leaves the old file intact and blocks deployment. Review the date and coverage in `src/provider-status.json` before copying the staged source into place. The report contains no stream URLs, hostnames or headers.
 
 Keep a private backup of the previous service directory and environment. For updates, run `systemctl restart skianime-source.service` and verify loopback and public health. Run `node scripts/verify-pairing.mjs` and `node scripts/verify-streams.mjs` with `SOURCE_PROXY_TOKEN` set. Both scripts default to `https://api.banime.top`. For staging set `SOURCE_CHECK_BASE` to the local loopback origin. The pairing script checks approval, device roles and one-time encrypted delivery with synthetic accounts. The stream script uses ffprobe on direct and relayed media for each advertised audio mode and reports codecs and timing. Inspect both routes. If health, pairing or playback fails, restore the previous directory and environment and restart the service.

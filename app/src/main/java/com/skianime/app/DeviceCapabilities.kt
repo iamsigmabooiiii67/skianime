@@ -14,7 +14,8 @@ internal fun Context.isTelevision(): Boolean =
 
 // Some set-top boxes report a normal Android UI but only have a directional remote.
 internal fun Context.usesPlayerRemote(): Boolean = isTelevision() || with(resources.configuration) {
-    touchscreen == Configuration.TOUCHSCREEN_NOTOUCH && navigation == Configuration.NAVIGATION_DPAD
+    touchscreen == Configuration.TOUCHSCREEN_NOTOUCH && (navigation == Configuration.NAVIGATION_DPAD ||
+        android.view.KeyCharacterMap.deviceHasKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER))
 }
 
 internal data class DeviceProfile(val tv: Boolean, val process64Bit: Boolean, val lowRam: Boolean) {

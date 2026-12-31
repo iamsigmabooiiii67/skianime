@@ -1,6 +1,10 @@
 # Skianime development plan
 
-## Current priority: assessment and stabilization
+## Current preview: v0.9.29
+
+The current branch includes the published v0.9.28 player, TV remote and offline playback improvements, per-device source access and the Room migration. See [TASKS.md](TASKS.md) for current verification work. The following dated audit and its constraints describe the earlier stabilization pass.
+
+## Historical assessment and stabilization
 
 Assessment date: 2026-12-22. The audit covered `/home/besi/skianime`, including the existing uncommitted v0.9.28 player work. The sibling website was outside scope. The product roadmap below is preserved; future feature phases are not part of this stabilization pass.
 

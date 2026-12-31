@@ -1,6 +1,6 @@
 import dns from "node:dns/promises";
 import net from "node:net";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { AppError } from "./errors.js";
 
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
@@ -97,6 +97,15 @@ export function checkBearer(request, expectedToken) {
   const supplied = Buffer.from(value.slice(7));
   const expected = Buffer.from(expectedToken);
   return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+}
+
+// Optional, individually revocable high-entropy keys for unmanaged phones and TVs.
+// A deployment can store only the fingerprints rather than distributing its service token.
+export function checkDeviceKey(request, config) {
+  if (!config.token || !config.deviceKeyHashes?.size) return false;
+  const value = request.headers.authorization;
+  if (typeof value !== "string" || !/^Bearer skd_[A-Za-z0-9_-]{32}$/.test(value)) return false;
+  return config.deviceKeyHashes.has(createHash("sha256").update(value.slice(7)).digest("hex"));
 }
 
 export function providerPageUrl(value, providerHosts) {

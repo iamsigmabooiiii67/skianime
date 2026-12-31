@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -43,13 +44,15 @@ fun LibraryScreen(
     onOpen: (Int) -> Unit
 ) {
     val entries by container.library.entries.collectAsStateWithLifecycle()
-    val sections = listOf(
-        "Favorites" to entries.filter { it.favorite },
-        "Watching" to entries.filter { it.status == TrackStatus.WATCHING },
-        "Planning" to entries.filter { it.status == TrackStatus.PLANNING },
-        "Completed" to entries.filter { it.status == TrackStatus.COMPLETED },
-        "Paused or dropped" to entries.filter { it.status == TrackStatus.PAUSED || it.status == TrackStatus.DROPPED }
-    )
+    val sections = remember(entries) {
+        listOf(
+            "Favorites" to entries.filter { it.favorite },
+            "Watching" to entries.filter { it.status == TrackStatus.WATCHING },
+            "Planning" to entries.filter { it.status == TrackStatus.PLANNING },
+            "Completed" to entries.filter { it.status == TrackStatus.COMPLETED },
+            "Paused or dropped" to entries.filter { it.status == TrackStatus.PAUSED || it.status == TrackStatus.DROPPED }
+        ).filter { it.second.isNotEmpty() }
+    }
 
     Scaffold(
         topBar = {
@@ -68,7 +71,7 @@ fun LibraryScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (entries.isEmpty()) {
+            if (sections.isEmpty()) {
                 item {
                     Text(
                         "Nothing saved yet. Open a title and use Favorite or Library status on its detail page.",
@@ -77,11 +80,10 @@ fun LibraryScreen(
                 }
             }
             sections.forEach { (title, sectionEntries) ->
-                if (sectionEntries.isNotEmpty()) {
-                    item {
+                    item(key = title, contentType = "header") {
                         SectionHeader(title = title, subtitle = "${sectionEntries.size} titles")
                     }
-                    items(sectionEntries, key = { "${title}-${it.anime.id}" }) { entry ->
+                    items(sectionEntries, key = { "${title}-${it.anime.id}" }, contentType = { "title" }) { entry ->
                         Card(
                             onClick = { onOpen(entry.anime.id) },
                             modifier = Modifier.fillMaxWidth()
@@ -130,7 +132,6 @@ fun LibraryScreen(
                             }
                         }
                     }
-                }
             }
         }
     }

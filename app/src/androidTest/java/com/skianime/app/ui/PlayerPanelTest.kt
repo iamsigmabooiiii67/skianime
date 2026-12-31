@@ -409,7 +409,11 @@ class PlayerPanelTest {
             }
         }
         awaitPlayback { ended.value }
-        rule.onNodeWithText("Next episode").assertIsDisplayed().performClick()
+        val next = rule.onNodeWithText("Next episode").assertIsDisplayed()
+        if (device.tv) {
+            next.assertIsFocused()
+            remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else next.performClick()
         awaitPlayback { nextFrameMs >= 0 }
         rule.runOnIdle {
             assertTrue("Episode 13 first frame at $nextFrameMs ms", nextFrameMs in 8_000L..11_000L)
@@ -580,6 +584,34 @@ class PlayerPanelTest {
         val view = native.findViewById<View>(expected)
         assertTrue("Expected ${native.resources.getResourceEntryName(expected)}, focused: ${rule.activity.currentFocus}",
             view.isShown && view.isFocused)
+    }
+
+    @Test
+    fun tvReturnsToNextAfterCancellingAutoplayAndDismissingAnError() {
+        if (!rule.activity.deviceProfile().tv) return
+        val next = AtomicInteger()
+        val blocked = mutableStateOf(false)
+        rule.setContent {
+            EpisodeEndOverlay(13, autoplay = true, countdownSeconds = 30, blocked = blocked.value,
+                onReplay = { error("Replay was not selected") }, onNext = {
+                    next.incrementAndGet()
+                    blocked.value = true
+                })
+            if (blocked.value) PlayerAction("Dismiss", { blocked.value = false }, Modifier.initialPlayerFocus())
+        }
+        rule.onNodeWithText("Next episode", substring = true).assertIsFocused()
+        remoteKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        remoteKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        rule.onNodeWithText("Cancel autoplay").assertIsFocused()
+        remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        rule.onNodeWithText("Next episode").assertIsFocused()
+        remoteKey(KeyEvent.KEYCODE_ENTER)
+        assertEquals(1, next.get())
+        rule.onNodeWithText("Dismiss").assertIsFocused()
+        remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        rule.onNodeWithText("Next episode").assertIsFocused()
+        remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(2, next.get())
     }
 
     @Test

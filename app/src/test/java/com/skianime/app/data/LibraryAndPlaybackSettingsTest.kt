@@ -2,6 +2,7 @@ package com.skianime.app.data
 
 import android.app.Application
 import android.content.Context
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -26,6 +27,11 @@ class LibraryAndPlaybackSettingsTest {
         context.getSharedPreferences("skianime_settings", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    @After
+    fun closeDatabase() {
+        LocalPersistence.shared(context).close()
+    }
+
     @Test
     fun localLibraryPersistsFavoriteAndStatus() {
         val store = LocalLibraryStore(context)
@@ -41,6 +47,26 @@ class LibraryAndPlaybackSettingsTest {
         val favoriteOnly = LocalLibraryStore(context).entry(42)
         assertEquals(true, favoriteOnly?.favorite)
         assertNull(favoriteOnly?.status)
+    }
+
+    @Test
+    fun removingLastFavoriteRemovesMembershipButRetainsAnExplicitStatus() {
+        val store = LocalLibraryStore(context)
+        store.setFavorite(anime, false)
+        assertTrue(store.entries.value.isEmpty())
+        store.setFavorite(anime, true)
+        store.setFavorite(anime, false)
+        assertNull(store.entry(anime.id))
+        assertTrue(LocalLibraryStore(context).entries.value.isEmpty())
+
+        store.setStatus(anime, TrackStatus.WATCHING)
+        store.setFavorite(anime, true)
+        store.setFavorite(anime, false)
+        val restored = LocalLibraryStore(context)
+        assertEquals(false, restored.entry(anime.id)?.favorite)
+        assertEquals(TrackStatus.WATCHING, restored.entry(anime.id)?.status)
+        restored.setStatus(anime, null)
+        assertTrue(LocalLibraryStore(context).entries.value.isEmpty())
     }
 
     @Test

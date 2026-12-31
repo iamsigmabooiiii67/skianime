@@ -14,9 +14,13 @@ data class LibraryEntry(
     val updatedAt: Long = 0
 )
 
-class LocalLibraryStore(context: Context) {
-    private val prefs =
-        context.applicationContext.getSharedPreferences("skianime_library", Context.MODE_PRIVATE)
+internal fun hasLibraryMembership(json: JSONObject): Boolean = json.optBoolean("favorite") ||
+    TrackStatus.entries.any { it.name == json.optString("listStatus") }
+
+class LocalLibraryStore internal constructor(private val table: LocalTable) {
+    constructor(context: Context) : this(LocalPersistence.table(context, LocalCollection.LIBRARY))
+
+    private var encoded = table.initial
     private val _entries = MutableStateFlow(load())
     val entries: StateFlow<List<LibraryEntry>> = _entries.asStateFlow()
 
@@ -24,48 +28,45 @@ class LocalLibraryStore(context: Context) {
 
     @Synchronized
     fun setFavorite(anime: Anime, favorite: Boolean) {
-        val current = entry(anime.id)
-        update(anime, current?.copy(favorite = favorite, updatedAt = System.currentTimeMillis()) ?: LibraryEntry(anime, favorite = favorite, updatedAt = System.currentTimeMillis()))
+        update(anime, favorite, entry(anime.id)?.status)
     }
 
     @Synchronized
     fun setStatus(anime: Anime, status: TrackStatus?) {
-        val current = entry(anime.id)
-        if (status == null && current?.favorite != true) {
-            removeInternal(anime.id)
-            return
-        }
-        update(anime, current?.copy(status = status, updatedAt = System.currentTimeMillis()) ?: LibraryEntry(anime, status = status, updatedAt = System.currentTimeMillis()))
+        update(anime, entry(anime.id)?.favorite == true, status)
     }
 
     @Synchronized
     fun clear(animeId: Int) = removeInternal(animeId)
 
-    private fun update(anime: Anime, entry: LibraryEntry) {
-        val updated = (_entries.value.filterNot { it.anime.id == anime.id } + entry.copy(anime = anime))
+    private fun update(anime: Anime, favorite: Boolean, status: TrackStatus?) {
+        if (!favorite && status == null) return removeInternal(anime.id)
+        val current = entry(anime.id)
+        if (current?.anime == anime && current.favorite == favorite && current.status == status) return
+        val entry = LibraryEntry(anime, favorite, status, System.currentTimeMillis())
+        val updated = (_entries.value.filterNot { it.anime.id == anime.id } + entry)
             .sortedByDescending { it.updatedAt }
-        persist(updated)
-        _entries.value = updated
+        persist(updated, entry)
     }
 
     private fun removeInternal(animeId: Int) {
         val updated = _entries.value.filterNot { it.anime.id == animeId }
+        if (updated.size == _entries.value.size) return
         persist(updated)
-        _entries.value = updated
     }
 
-    private fun load(): List<LibraryEntry> {
-        val raw = prefs.getString("entries", null) ?: return emptyList()
-        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
-        return (0 until array.length()).mapNotNull { index ->
-            runCatching { decode(array.getJSONObject(index)) }.getOrNull()
-        }.sortedByDescending { it.updatedAt }
-    }
+    private fun load(): List<LibraryEntry> = encoded.values.mapNotNull { raw ->
+        runCatching { decode(JSONObject(raw)) }.getOrNull()?.takeIf { it.favorite || it.status != null }
+    }.sortedByDescending { it.updatedAt }
 
-    private fun persist(entries: List<LibraryEntry>) {
-        val array = JSONArray()
-        entries.forEach { array.put(encode(it)) }
-        prefs.edit().putString("entries", array.toString()).apply()
+    private fun persist(entries: List<LibraryEntry>, changed: LibraryEntry? = null) {
+        val snapshot = entries.associate { entry ->
+            val key = entry.anime.id.toString()
+            key to (encoded[key]?.takeUnless { entry === changed } ?: encode(entry).toString())
+        }
+        table.save { snapshot }
+        encoded = snapshot
+        _entries.value = entries
     }
 
     private fun encode(entry: LibraryEntry): JSONObject {

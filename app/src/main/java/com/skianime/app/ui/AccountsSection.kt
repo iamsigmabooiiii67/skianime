@@ -109,7 +109,7 @@ internal fun AccountsSection(container: AppContainer, edits: AccountEdits) {
         )
         PreferenceSwitch(
             title = "Sync watch progress",
-            description = "Add started anime as Watching and update completed episode counts. Minute-by-minute resume stays on this device.",
+            description = "A watched episode syncs at 90% or when it ends. Your exact resume position stays on this device.",
             checked = syncEnabled,
             onCheckedChange = {
                 container.settings.setWatchSyncEnabled(it)

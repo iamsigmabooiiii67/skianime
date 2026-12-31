@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import java.util.concurrent.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -34,6 +35,17 @@ class WatchStoreBackupTest {
         store = WatchStore(context)
     }
 
+    @After
+    fun closeDatabase() {
+        LocalPersistence.shared(context).close()
+    }
+
+    private fun simulateFreshInstall() {
+        closeDatabase()
+        context.deleteDatabase("skianime-local.db")
+        prefs.edit().clear().commit()
+    }
+
     @Test
     fun exportImportAndRecreationPreserveProgressAndNullCovers() {
         store.setEpisodeWatched(42, 1, true)
@@ -46,7 +58,7 @@ class WatchStoreBackupTest {
         val root = JSONObject(exported)
         assertEquals(1, root.getInt("version"))
         assertTrue(root.getJSONObject("watched").get("continue_watching") is String)
-        prefs.edit().clear().commit()
+        simulateFreshInstall()
 
         val restored = WatchStore(context)
         assertEquals(3, restored.import(exported))
@@ -71,7 +83,7 @@ class WatchStoreBackupTest {
         val exported = store.export()
         val originalEntries = JSONArray(JSONObject(exported).getJSONObject("watched").getString("continue_watching"))
         assertEquals(59_000L, originalEntries.getJSONObject(0).getLong("duration"))
-        prefs.edit().clear().commit()
+        simulateFreshInstall()
 
         val restored = WatchStore(context)
         assertEquals(2, restored.import(exported))
@@ -127,6 +139,7 @@ class WatchStoreBackupTest {
         assertEquals(1, store.import(backup(JSONObject().put("watched_42", "5,3"))))
 
         assertEquals(setOf(3, 5), store.watchedEpisodes(42))
+        store.flush()
         assertEquals("3,5", prefs.getString("watched_42", null))
         assertEquals(setOf(2), store.watchedEpisodes(99))
         assertEquals(progress, store.continueWatching.value)
@@ -370,6 +383,7 @@ class WatchStoreBackupTest {
         store.setEpisodeWatched(42, 1, true)
         store.saveProgress(anime, 2, 45_000, 1_000_000)
         assertEquals(setOf(1), store.watchedEpisodes(42))
+        store.flush()
         val before = prefs.all.toMap()
         val progress = store.continueWatching.value
         val entries = JSONObject.quote(JSONArray().put(continueEntry(99)).toString())
@@ -387,6 +401,7 @@ class WatchStoreBackupTest {
     @Test
     fun cancellationIsRethrownWithoutAnyPrefsWrites() {
         store.setEpisodeWatched(42, 1, true)
+        store.flush()
         val before = prefs.all.toMap()
         val cancelled = CancellationException("left settings")
         var checks = 0
@@ -404,6 +419,7 @@ class WatchStoreBackupTest {
     @Test
     fun nestedContinueParsingDoesNotWrapCancellationAsMalformedJson() {
         store.setEpisodeWatched(42, 1, true)
+        store.flush()
         val before = prefs.all.toMap()
         val cancelled = CancellationException("left settings")
         val entries = JSONObject.quote(JSONArray().put(continueEntry()).toString())
@@ -423,6 +439,7 @@ class WatchStoreBackupTest {
     }
 
     private fun rejects(raw: String) {
+        store.flush()
         val before = prefs.all.toMap()
         val progress = store.continueWatching.value
         val err = assertThrows(WatchBackupException::class.java) { store.import(raw) }

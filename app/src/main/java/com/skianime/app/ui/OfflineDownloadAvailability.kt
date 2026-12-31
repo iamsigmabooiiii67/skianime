@@ -34,6 +34,11 @@ internal fun offlineDownloadCandidates(downloads: List<EpisodeDownload>, animeId
     downloads.asSequence().filter { it.anime.id == animeId }.mapNotNull { it.offlineCandidate() }
         .distinctBy { it.id }.sortedBy { it.id }.toList()
 
+/** Only adjacent verified downloads can advance automatically; later episodes remain in the picker. */
+internal fun List<EpisodeDownload>.immediateSuccessor(current: EpisodeDownload): EpisodeDownload? =
+    firstOrNull { it.anime.id == current.anime.id && it.audio == current.audio &&
+        it.episode == current.episode + 1 && it.offlineCandidate() != null }
+
 internal class OfflineAvailabilityCache(private val validate: suspend (EpisodeSources) -> Boolean) {
     private val scanMutex = Mutex()
     private val results = mutableMapOf<OfflineDownloadCandidate, Boolean>()

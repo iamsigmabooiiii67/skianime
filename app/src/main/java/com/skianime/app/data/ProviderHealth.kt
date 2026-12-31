@@ -29,6 +29,10 @@ class ProviderHealth(
     }
 
     @Synchronized
+    fun coolingDown(id: String, audio: AudioPreference): Boolean =
+        (entries[key(id, audio)]?.retryAt ?: 0L) > now()
+
+    @Synchronized
     fun order(ids: List<String>, audio: AudioPreference): List<String> =
         ids.sortedByDescending { id ->
             val entry = entries[key(id, audio)] ?: return@sortedByDescending 0L

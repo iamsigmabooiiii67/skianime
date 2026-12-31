@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,25 +68,7 @@ fun SettingsScreen(
     container: AppContainer,
     onOpenDownloads: () -> Unit = {}
 ) {
-    val notificationsEnabled by container.settings.notificationsEnabled.collectAsStateWithLifecycle()
-    val themeMode by container.settings.themeMode.collectAsStateWithLifecycle()
-    val dynamicColor by container.settings.dynamicColor.collectAsStateWithLifecycle()
-    val uiStyle by container.settings.uiStyle.collectAsStateWithLifecycle()
-    val audioPreference by container.settings.audioPreference.collectAsStateWithLifecycle()
-    val autoSkipOpenings by container.settings.autoSkipOpenings.collectAsStateWithLifecycle()
-    val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
-    val autoplayNextEpisode by container.settings.autoplayNextEpisode.collectAsStateWithLifecycle()
     val playbackSpeed by container.settings.playbackSpeed.collectAsStateWithLifecycle()
-    val seekInterval by container.settings.seekIntervalSeconds.collectAsStateWithLifecycle()
-    val autoplayCountdown by container.settings.autoplayCountdownSeconds.collectAsStateWithLifecycle()
-    val stopAtEpisodeEnd by container.settings.stopAtEpisodeEnd.collectAsStateWithLifecycle()
-    val playerGestures by container.settings.playerGestures.collectAsStateWithLifecycle()
-    val downloadFolderUri by container.settings.downloadFolderUri.collectAsStateWithLifecycle()
-    val cacheMb by container.settings.playbackCacheMb.collectAsStateWithLifecycle()
-    val cacheStatus by container.playbackCache.status.collectAsStateWithLifecycle()
-    val autoDownload by container.settings.autoDownloadNextEpisode.collectAsStateWithLifecycle()
-    val wifiOnly by container.settings.downloadWifiOnly.collectAsStateWithLifecycle()
-    val downloadLimit by container.settings.downloadConcurrency.collectAsStateWithLifecycle()
 
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateFile by remember { mutableStateOf<File?>(null) }
@@ -219,6 +202,9 @@ fun SettingsScreen(
                 }
             }
             section("Appearance") {
+                val themeMode by container.settings.themeMode.collectAsStateWithLifecycle()
+                val dynamicColor by container.settings.dynamicColor.collectAsStateWithLifecycle()
+                val uiStyle by container.settings.uiStyle.collectAsStateWithLifecycle()
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     ThemeMode.entries.forEachIndexed { index, mode ->
                         SegmentedButton(
@@ -262,6 +248,9 @@ fun SettingsScreen(
             }
 
             section("Playback") {
+                val audioPreference by container.settings.audioPreference.collectAsStateWithLifecycle()
+                val autoSkipOpenings by container.settings.autoSkipOpenings.collectAsStateWithLifecycle()
+                val autoSkipEndings by container.settings.autoSkipEndings.collectAsStateWithLifecycle()
                 if (device.constrained) {
                     Text("${device.label} · Auto targets up to 720p. Choose a different quality in the player.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -297,6 +286,8 @@ fun SettingsScreen(
                 )
             }
             section("Next episode") {
+                val autoplayNextEpisode by container.settings.autoplayNextEpisode.collectAsStateWithLifecycle()
+                val stopAtEpisodeEnd by container.settings.stopAtEpisodeEnd.collectAsStateWithLifecycle()
                 PreferenceSwitch(
                     title = "Autoplay next episode",
                     description = "Play the next episode after the selected countdown.",
@@ -313,6 +304,7 @@ fun SettingsScreen(
                     onCheckedChange = container.settings::setStopAtEpisodeEnd
                 )
                 if (!autoplayNextEpisode || stopAtEpisodeEnd) return@section
+                val autoplayCountdown by container.settings.autoplayCountdownSeconds.collectAsStateWithLifecycle()
                 Text("Autoplay countdown", style = MaterialTheme.typography.labelLarge)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     listOf(3, 5, 10, 15, 30).forEachIndexed { index, seconds ->
@@ -326,6 +318,7 @@ fun SettingsScreen(
                 }
             }
             section(if (device.tv) "Remote controls" else "Player controls") {
+                val seekInterval by container.settings.seekIntervalSeconds.collectAsStateWithLifecycle()
                 Text(if (device.tv) "Seek interval" else "Double-tap and remote seek", style = MaterialTheme.typography.labelLarge)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     listOf(5, 10, 15, 30).forEachIndexed { index, seconds ->
@@ -337,10 +330,16 @@ fun SettingsScreen(
                     }
                 }
                 if (device.tv) {
-                    Text("Left and right seek. Press down for the timeline, then down again for shortcuts. Menu opens playback settings.",
+                    Text("Left and right seek. Down opens the timeline, then shortcuts. Menu opens settings. At the end, press OK for the next episode or move right to Replay.",
                         style = MaterialTheme.typography.bodySmall)
                     return@section
                 }
+                var expanded by rememberSaveable { mutableStateOf(false) }
+                OutlinedButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (expanded) "Hide touch gestures" else "Customize touch gestures")
+                }
+                if (!expanded) return@section
+                val playerGestures by container.settings.playerGestures.collectAsStateWithLifecycle()
                 PreferenceSwitch(
                     title = "Brightness swipe",
                     description = "Swipe vertically on the left half of the video.",
@@ -392,8 +391,11 @@ fun SettingsScreen(
             }
 
             item(key = "Accounts") { AccountsSection(container, accountEdits) }
+            section("Source access") { SourceAccessSettings(container) }
 
             section("Playback storage") {
+                val cacheMb by container.settings.playbackCacheMb.collectAsStateWithLifecycle()
+                val cacheStatus by container.playbackCache.status.collectAsStateWithLifecycle()
                 Text(cacheStatus, style = MaterialTheme.typography.bodySmall)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     listOf(0, 128, 256, 512).forEachIndexed { index, mb ->
@@ -413,6 +415,10 @@ fun SettingsScreen(
             }
 
             section("Downloads") {
+                val downloadFolderUri by container.settings.downloadFolderUri.collectAsStateWithLifecycle()
+                val autoDownload by container.settings.autoDownloadNextEpisode.collectAsStateWithLifecycle()
+                val wifiOnly by container.settings.downloadWifiOnly.collectAsStateWithLifecycle()
+                val downloadLimit by container.settings.downloadConcurrency.collectAsStateWithLifecycle()
                 val downloads by container.downloads.inventory.collectAsStateWithLifecycle()
                 PreferenceSwitch(
                     title = "Auto-download new episodes",
@@ -471,6 +477,7 @@ fun SettingsScreen(
             }
 
             section("Notifications") {
+                val notificationsEnabled by container.settings.notificationsEnabled.collectAsStateWithLifecycle()
                 PreferenceSwitch(
                     title = "New episode alerts",
                     description = "Checks your AniList watching list every 6 hours.",

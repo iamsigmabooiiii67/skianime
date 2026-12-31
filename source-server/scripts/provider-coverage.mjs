@@ -9,7 +9,9 @@ export function verifiedRegistry(checks, cases) {
     const results = valid.filter((item) => item.providerId === id);
     const audio = modes.filter((mode) => new Set(results.filter((item) => item.audio === mode).map((item) => item.case)).size >= 2);
     if (!audio.length) continue;
-    providers[id] = { audio, checks: results.filter((item) => audio.includes(item.audio)).map(({ providerId, ...check }) => check) };
+    // This report is checked into a public repository. Only retain coverage evidence.
+    providers[id] = { audio, checks: results.filter((item) => audio.includes(item.audio))
+      .map(({ case: label, episode, audio, kind }) => ({ case: label, episode, audio, kind })) };
   }
   const verified = Object.values(providers);
   const missing = [];

@@ -3,6 +3,7 @@ package com.skianime.app.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
+import java.util.concurrent.CompletableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
@@ -46,19 +47,35 @@ internal fun List<EpisodeDownload>.bulkRemoval(completedOnly: Boolean): List<Epi
     else it.state == DownloadState.FAILED || it.state == DownloadState.CANCELLED
 }
 
-class DownloadStore internal constructor(
-    private val prefs: SharedPreferences,
+class DownloadStore private constructor(
+    initial: Map<String, String>,
+    private val save: (Map<String, String>) -> CompletableFuture<Unit>?,
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val encodeEntry: (EpisodeDownload) -> String = { encodeDownload(it).toString() }
 ) {
-    constructor(context: Context) : this(
-        context.applicationContext.getSharedPreferences("skianime_downloads", Context.MODE_PRIVATE)
+    constructor(context: Context) : this(LocalPersistence.table(context, LocalCollection.DOWNLOADS))
+
+    internal constructor(table: LocalTable, now: () -> Long = SystemClock::elapsedRealtime) : this(
+        table.initial, { snapshot -> table.save { snapshot } }, now
+    )
+
+    internal constructor(
+        prefs: SharedPreferences,
+        now: () -> Long = SystemClock::elapsedRealtime,
+        encodeEntry: (EpisodeDownload) -> String = { encodeDownload(it).toString() }
+    ) : this(
+        kotlin.runCatching { LocalCollection.DOWNLOADS.unpack(LocalCollection.DOWNLOADS.readLegacy(prefs)) }
+            .getOrDefault(emptyMap()),
+        { snapshot ->
+            prefs.edit().putString("entries", LocalCollection.DOWNLOADS.pack(snapshot).getValue("entries")).apply()
+            null
+        }, now, encodeEntry
     )
 
     private data class EncodedEntry(val entry: EpisodeDownload, val json: String)
 
     private var encodedEntries = emptyMap<String, EncodedEntry>()
-    private var savedEntries = load()
+    private var savedEntries = load(initial)
     private var savedAt = now()
     private val _entries = MutableStateFlow(savedEntries)
     val entries = _entries.asStateFlow()
@@ -68,70 +85,72 @@ class DownloadStore internal constructor(
 
     fun get(id: String): EpisodeDownload? = _entries.value.firstOrNull { it.id == id }
 
-    @Synchronized
     fun put(entry: EpisodeDownload) {
-        persist(listOf(entry) + _entries.value.filterNot { it.id == entry.id })
+        synchronized(this) {
+            persist(listOf(entry) + _entries.value.filterNot { it.id == entry.id })
+        }.awaitOnWorker()
     }
 
-    @Synchronized
     fun putAll(entries: List<EpisodeDownload>) {
-        val ids = entries.map { it.id }.toSet()
-        persist(entries + _entries.value.filterNot { it.id in ids })
+        synchronized(this) {
+            val ids = entries.map { it.id }.toSet()
+            persist(entries + _entries.value.filterNot { it.id in ids })
+        }.awaitOnWorker()
     }
 
-    @Synchronized
     fun update(id: String, change: (EpisodeDownload) -> EpisodeDownload) {
-        var progressOnly = true
-        val entries = _entries.value.map { entry ->
-            if (entry.id != id) return@map entry
-            val updated = change(entry)
-            if (updated != entry) {
-                progressOnly = progressOnly && entry.state == DownloadState.RUNNING &&
-                    entry.copy(progress = updated.progress, bytes = updated.bytes) == updated
+        synchronized(this) {
+            var progressOnly = true
+            val entries = _entries.value.map { entry ->
+                if (entry.id != id) return@map entry
+                val updated = change(entry)
+                if (updated != entry) {
+                    progressOnly = progressOnly && entry.state == DownloadState.RUNNING &&
+                        entry.copy(progress = updated.progress, bytes = updated.bytes) == updated
+                }
+                updated
             }
-            updated
-        }
-        persist(entries, progressOnly)
+            persist(entries, progressOnly)
+        }.awaitOnWorker()
     }
 
-    @Synchronized
     fun remove(id: String) {
-        persist(_entries.value.filterNot { it.id == id })
+        synchronized(this) {
+            persist(_entries.value.filterNot { it.id == id })
+        }.awaitOnWorker()
     }
 
-    private fun persist(entries: List<EpisodeDownload>, progressOnly: Boolean = false) {
-        if (entries == _entries.value) return
+    private fun persist(entries: List<EpisodeDownload>, progressOnly: Boolean = false): CompletableFuture<Unit>? {
+        if (entries == _entries.value) return null
         val time = now()
         // File checkpoints own resumption; only the displayed running counters may lag on restart.
         val deferWrite = progressOnly && time >= savedAt && time - savedAt < 5_000L
-        if (!deferWrite && entries != savedEntries) writeSnapshot(entries, time)
+        val pending = if (!deferWrite && entries != savedEntries) writeSnapshot(entries, time) else null
         _entries.value = entries
         if (!progressOnly) _inventory.value = entries
+        return pending
     }
 
-    private fun writeSnapshot(entries: List<EpisodeDownload>, time: Long) {
-        val cache = HashMap<String, EncodedEntry>(entries.size)
-        val json = entries.joinToString(separator = ",", prefix = "[", postfix = "]") { entry ->
+    private fun writeSnapshot(entries: List<EpisodeDownload>, time: Long): CompletableFuture<Unit>? {
+        val cache = LinkedHashMap<String, EncodedEntry>(entries.size)
+        for (entry in entries) {
             val encoded = encodedEntries[entry.id]?.takeIf { it.entry == entry }
                 ?: EncodedEntry(entry, encodeEntry(entry))
             cache[entry.id] = encoded
-            encoded.json
         }
-        prefs.edit().putString("entries", json).apply()
+        val pending = save(cache.mapValues { it.value.json })
         encodedEntries = cache
         savedEntries = entries
         savedAt = time
+        return pending
     }
 
-    private fun load(): List<EpisodeDownload> {
-        val json = runCatching { JSONArray(prefs.getString("entries", "[]")) }
-            .getOrNull() ?: return emptyList()
+    private fun load(initial: Map<String, String>): List<EpisodeDownload> {
         val cache = HashMap<String, EncodedEntry>()
-        val entries = (0 until json.length()).mapNotNull { index ->
+        val entries = initial.values.mapNotNull { raw ->
             runCatching {
-                val item = json.getJSONObject(index)
-                val entry = decodeDownload(item)
-                cache[entry.id] = EncodedEntry(entry, item.toString())
+                val entry = decodeDownload(JSONObject(raw))
+                cache[entry.id] = EncodedEntry(entry, raw)
                 entry
             }.getOrNull()
         }
@@ -185,7 +204,7 @@ internal fun encodeDownload(entry: EpisodeDownload): JSONObject = JSONObject()
         }
     }
 
-private fun decodeDownload(json: JSONObject): EpisodeDownload {
+internal fun decodeDownload(json: JSONObject): EpisodeDownload {
     val audio = AudioPreference.valueOf(json.getString("audio"))
     val quality = json.getString("quality")
     val url = json.optString("url").takeIf { it.isNotBlank() }

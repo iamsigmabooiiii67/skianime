@@ -17,9 +17,16 @@ import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -80,8 +87,17 @@ class MainActivity : ComponentActivity() {
             val themeMode by container.settings.themeMode.collectAsStateWithLifecycle()
             val dynamicColor by container.settings.dynamicColor.collectAsStateWithLifecycle()
             val uiStyle by container.settings.uiStyle.collectAsStateWithLifecycle()
+            val ready by container.localReady.collectAsStateWithLifecycle()
+            val failed by container.localFailed.collectAsStateWithLifecycle()
             SkianimeTheme(themeMode = themeMode, dynamicColor = dynamicColor, uiStyle = uiStyle) {
-                SkianimeRoot(container, initialAnimeId = deepLinkAnime.value, accountCallback = accountCallback.value)
+                if (ready) {
+                    SkianimeRoot(container, initialAnimeId = deepLinkAnime.value, accountCallback = accountCallback.value)
+                } else Surface(Modifier.fillMaxSize()) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (failed) Text("Could not open local storage. Check free space and restart Skianime.")
+                        else CircularProgressIndicator()
+                    }
+                }
             }
         }
     }

@@ -41,6 +41,20 @@ class WatchSyncStoreTest {
     }
 
     @Test
+    fun aNewMappingRepairsPendingProgressAndOfflineMetadataDoesNotEraseIt() {
+        val partial = Anime(id = anime.id)
+        store.enqueue(TrackService.MAL, "alice", partial, 4)
+        store.finish(store.entries.value.single(), "Missing mapping")
+        assertTrue(store.enqueue(TrackService.MAL, "alice", anime, 4))
+        assertTrue(store.entries.value.single().pending)
+        store.enqueue(TrackService.MAL, "alice", partial, 5)
+        val entry = store.entries.value.single()
+        assertEquals(anime.idMal, entry.malId)
+        assertEquals(anime.episodes, entry.total)
+        assertEquals(5, entry.progress)
+    }
+
+    @Test
     fun finishingAnOldRequestCannotRemoveNewerProgress() {
         store.enqueue(TrackService.ANILIST, "alice", anime, 2)
         val old = store.entries.value.single()

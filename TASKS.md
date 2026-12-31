@@ -4,7 +4,15 @@
 
 Check the user's phone with `adb devices -l`, build the candidate in GitHub Actions, verify its signature and install it with `adb install -r` over the existing app. Test the candidate on the phone through ADB. Record the Actions run, APK hash, phone model and test results. Hold publication until the phone checks pass and the user approves the release.
 
-## v0.9.28 advanced video player
+## v0.9.29 preview
+
+`main` builds the v0.9.29 preview. The v0.9.28 release is [published](https://github.com/iamsigmabooiiii67/skianime/releases/tag/v0.9.28); earlier implementation logs below are historical.
+
+- Verify the end prompt with physical TV remotes, including OK, Replay and Cancel autoplay, and check offline gaps and progress on an upgrade install.
+- Verify device access and current provider coverage on staging before backend rollout. A prior successful registry does not establish present availability.
+- Keep preview builds separate from release approval.
+
+## v0.9.28 advanced video player (historical checklist)
 
 The boxes below record feature implementation, not release readiness. The 2026-12-22 assessment found playback-event, screen-lock, session-lifecycle and relay defects in the uncommitted candidate. [plan.md](plan.md#current-priority-assessment-and-stabilization) tracks the ten-agent fixes and their actual verification. No Actions run or physical-device result from v0.9.27 verifies v0.9.28.
 

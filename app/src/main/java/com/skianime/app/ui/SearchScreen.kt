@@ -7,14 +7,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -45,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skianime.app.AppContainer
 import com.skianime.app.data.Anime
 import kotlinx.coroutines.CancellationException
+import java.util.Calendar
 
 internal class SearchResults : androidx.lifecycle.ViewModel() {
     var page by mutableIntStateOf(1)
@@ -161,12 +167,11 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(listOf<Int?>(null, 2026, 2025, 2024, 2023)) { year ->
-                    FilterChip(
-                        selected = yearFilter == year,
-                        onClick = { yearFilter = year; if (submittedQuery.isNotEmpty()) applySearchFilters() },
-                        label = { Text(year?.toString() ?: "Any year") }
-                    )
+                item {
+                    SearchYearFilter(yearFilter) { year ->
+                        yearFilter = year
+                        if (submittedQuery.isNotEmpty()) applySearchFilters()
+                    }
                 }
                 items(listOf<Pair<String?, String>>(null to "Any format", "TV" to "TV", "MOVIE" to "Movie", "OVA" to "OVA", "SPECIAL" to "Special")) { (value, label) ->
                     FilterChip(
@@ -239,4 +244,35 @@ fun SearchScreen(container: AppContainer, onOpen: (Int) -> Unit) {
             }
         }
     }
+}
+
+@Composable
+internal fun SearchYearFilter(selected: Int?, onSelect: (Int?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    FilterChip(selected = selected != null, onClick = { open = true },
+        label = { Text(selected?.toString() ?: "Any year") },
+        trailingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Choose year") })
+    if (!open) return
+    val years = remember { (Calendar.getInstance().get(Calendar.YEAR) + 1 downTo 1900).toList() }
+    val state = rememberLazyListState(years.indexOf(selected ?: years.first()).coerceAtLeast(0))
+    fun select(year: Int?) {
+        open = false
+        if (year != selected) onSelect(year)
+    }
+    AlertDialog(
+        onDismissRequest = { open = false }, title = { Text("Release year") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 320.dp), state = state) {
+                items(years, key = { it }) { year ->
+                    val focus = if (year == (selected ?: years.first())) Modifier.initialPlayerFocus() else Modifier
+                    TextButton(onClick = { select(year) }, modifier = focus.fillMaxWidth()) {
+                        Text(year.toString(), color = if (year == selected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { select(null) }) { Text("Any year") } },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } }
+    )
 }

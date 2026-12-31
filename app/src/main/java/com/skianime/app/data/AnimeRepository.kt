@@ -5,6 +5,8 @@ import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
+private const val SERVER_HEALTH_ID = "source-server"
+
 class AnimeRepository(
     private val anilist: AniListApi,
     private val mal: MalApi,
@@ -25,6 +27,7 @@ class AnimeRepository(
     private val episodeLocks = ConcurrentHashMap<Int, Mutex>()
     private val homeSeason = HomeShelf()
     private val homeTrending = HomeShelf()
+    internal val sourceAccessRequired get() = sourceProxy.needsAccess
 
     suspend fun seasonal(page: Int = 1, refresh: Boolean = false): List<Anime> =
         if (page == 1) homeSeason.load(refresh) { anilist.seasonal() } else anilist.seasonal(page)
@@ -200,25 +203,33 @@ class AnimeRepository(
         }
 
         return try {
+            val tryServer = automatic && !sourceProxy.needsAccess
+            val preferLocal = settings.providerHealth.coolingDown(SERVER_HEALTH_ID, audio)
             val builtIn = ranked.filterNot { it.id == preferredSpec?.id }.map { spec ->
                 SourceAttempt(spec.name) { resolveForRequest(spec, anime, episode, audio, quality) }
             }
             val remote = SourceAttempt("Source server", timeoutMs = SourceLookupBudgets.SERVER_ATTEMPT_MS) {
-                sourceProxy.sources(
-                    anime, episode, audio, quality,
-                    excludeProviderIds = exclude.filter { it.startsWith(PROXY_PROVIDER_PREFIX) }
-                        .map { it.removePrefix(PROXY_PROVIDER_PREFIX) }.toSet(),
-                    concurrency = 1
-                )
+                sourceResult(SourceLookupBudgets.SERVER_ATTEMPT_MS) {
+                    sourceProxy.sources(
+                        anime, episode, audio, quality,
+                        excludeProviderIds = exclude.filter { it.startsWith(PROXY_PROVIDER_PREFIX) }
+                            .map { it.removePrefix(PROXY_PROVIDER_PREFIX) }.toSet(),
+                        concurrency = 1
+                    )
+                }.onFailure { settings.providerHealth.failed(SERVER_HEALTH_ID, audio) }.getOrThrow()
             }
             firstSource(
-                if (automatic) listOf(remote) + builtIn else builtIn,
+                when {
+                    !tryServer -> builtIn
+                    preferLocal -> builtIn + remote
+                    else -> listOf(remote) + builtIn
+                },
                 audio,
                 timeoutMs = timeoutMs,
                 concurrency = concurrency,
                 allowEmbed = allowEmbed,
-                staggerMs = if (automatic) SourceLookupBudgets.FALLBACK_STAGGER_MS else 0L,
-                overlapServer = automatic && !allowEmbed && concurrency == 1
+                staggerMs = if (tryServer && !preferLocal) SourceLookupBudgets.FALLBACK_STAGGER_MS else 0L,
+                overlapServer = tryServer && !preferLocal && !allowEmbed && concurrency == 1
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -254,6 +265,7 @@ class AnimeRepository(
     }
 
     fun recordPlayback(provider: String?, audio: AudioPreference) {
+        if (provider?.startsWith(PROXY_PROVIDER_PREFIX) == true) settings.providerHealth.played(SERVER_HEALTH_ID, audio)
         provider?.let { settings.providerHealth.played(it, audio) }
     }
 

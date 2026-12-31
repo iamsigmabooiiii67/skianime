@@ -29,6 +29,22 @@ class AccountStoreTest {
     }
 
     @Test
+    fun theDeviceKeyStaysEncryptedAndIndependentOfAccountEdits() {
+        val settings = SettingsStore(context, testAccounts(context))
+        val key = "skd_" + java.util.UUID.randomUUID().toString().replace("-", "")
+        settings.replaceDeviceKey(key)
+        settings.accounts.save(TrackService.MAL, AccountSession("fixture"))
+        assertFalse(File(context.noBackupFilesDir, "accounts.enc").readBytes().toString(Charsets.ISO_8859_1).contains(key))
+        assertFalse(context.getSharedPreferences("skianime_settings", Context.MODE_PRIVATE).all.values.contains(key))
+        val restored = SettingsStore(context, testAccounts(context))
+        assertTrue(restored.sourceApiToken == key && restored.playbackRelayToken.value == key)
+        restored.replaceDeviceKey("")
+        assertTrue(restored.playbackRelayToken.value.isEmpty())
+        assertTrue(testAccounts(context).sourceDeviceKey.isEmpty())
+        assertEquals("fixture", testAccounts(context).session(TrackService.MAL)?.accessToken)
+    }
+
+    @Test
     fun encryptsTokensOutsideBackupsAndRestoresTheAccount() {
         val accounts = testAccounts(context)
         val session = AccountSession("private-access", "private-refresh", 123456789, "viewer")

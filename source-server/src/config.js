@@ -53,6 +53,10 @@ const defaultMediaHosts = [
 
 export function loadConfig(env = process.env) {
   const token = String(env.SOURCE_PROXY_TOKEN || "").trim();
+  const deviceKeyHashes = new Set(csv(env.SOURCE_DEVICE_KEY_HASHES));
+  if ([...deviceKeyHashes].some(value => !/^[a-f0-9]{64}$/.test(value))) {
+    throw new AppError("CONFIGURATION_ERROR", "Device access requires SHA-256 digests", 500, false);
+  }
   const animeOnsen = {
     clientId: env.ANIMEONSEN_CLIENT_ID?.trim(),
     clientSecret: env.ANIMEONSEN_CLIENT_SECRET?.trim(),
@@ -79,6 +83,7 @@ export function loadConfig(env = process.env) {
 
   return {
     token,
+    deviceKeyHashes,
     configured: Boolean(token),
     animeOnsen,
     requiredUserAgent: String(env.REQUIRED_USER_AGENT || "ski-animeapp/1.1").trim(),

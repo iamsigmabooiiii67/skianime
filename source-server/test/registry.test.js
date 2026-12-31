@@ -19,6 +19,14 @@ test("publication needs distinct titles, two verified providers and both audio m
   assert.equal(registry.providers.first.checks.length, 3);
 });
 
+test("public coverage evidence omits private provider response fields", () => {
+  const items = [...checks("first", "sub"), ...checks("second", "dub")].map(item => ({
+    ...item, kind: "hls", url: "https://media.example/file", headers: {}, host: "media.example"
+  }));
+  const registry = verifiedRegistry(items, cases);
+  assert.deepEqual(registry.providers.first.checks[0], { case: "one", episode: 1, audio: "sub", kind: "hls" });
+});
+
 const input = { anime: { titles: ["Example"] }, episode: 1, audio: "sub", excludeProviderIds: [] };
 const config = { mediaHosts: new Set(["media.example"]), providerDeadlineMs: 500, resolveDeadlineMs: 1500 };
 
