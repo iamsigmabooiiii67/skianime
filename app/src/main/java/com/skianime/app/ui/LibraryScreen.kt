@@ -51,7 +51,7 @@ fun LibraryScreen(
             "Planning" to entries.filter { it.status == TrackStatus.PLANNING },
             "Completed" to entries.filter { it.status == TrackStatus.COMPLETED },
             "Paused or dropped" to entries.filter { it.status == TrackStatus.PAUSED || it.status == TrackStatus.DROPPED }
-        ).filter { it.second.isNotEmpty() }
+        )
     }
 
     Scaffold(
@@ -71,7 +71,7 @@ fun LibraryScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (sections.isEmpty()) {
+            if (entries.isEmpty()) {
                 item {
                     Text(
                         "Nothing saved yet. Open a title and use Favorite or Library status on its detail page.",
@@ -80,6 +80,7 @@ fun LibraryScreen(
                 }
             }
             sections.forEach { (title, sectionEntries) ->
+                if (sectionEntries.isNotEmpty()) {
                     item(key = title, contentType = "header") {
                         SectionHeader(title = title, subtitle = "${sectionEntries.size} titles")
                     }
@@ -132,6 +133,7 @@ fun LibraryScreen(
                             }
                         }
                     }
+                }
             }
         }
     }

@@ -117,7 +117,7 @@ The source picker caches `GET /api/v1/providers` for one minute. It lists the se
 
 The [deployment guide](source-server/docs/deployment.md) covers bearer authentication, provider probes and Android managed configuration. The checked-in registry, last checked on 2026-12-14, enables AniZone Sub and AniLight Sub and Dub. That is historical verification, not a current availability claim. Each deployment must check coverage on its own host. AnimeOnsen has fixture tests and needs credentials and live checks before registration. AniHQ is disabled. The 123Anime adapter has exact-episode tests, but its hostname failed those staging checks.
 
-On-device lookups rank sources by resolution time and playback history separately for Sub and Dub. Manual selection takes priority. Android TV skips browser-only sources. The app rejects explicit audio mismatches on all devices.
+On-device lookups rank sources by resolution time and playback history separately for Sub and Dub. When a server reports a registry at least seven days old, built-in sources start alongside the server instead of waiting. Manual selection takes priority. Android TV skips browser-only sources. The app rejects explicit audio mismatches on all devices.
 
 123Anime episode IDs come from the matching episode's `data-base` and `data-id` in `/ajax/film/sv`. Guessing a path such as `<slug>/1/2` returns episode 1 even when episode 2 was requested. A missing episode or failed episode list makes the provider fail so another source can be tried.
 
@@ -137,7 +137,7 @@ If a stream returns a player error, reports no video track, or stalls, the app t
 
 The subtitle menu applies size, background, timing offset and saved language/off preferences to online and downloaded episodes. Returning from playback restores the selected episode and list position on TV.
 
-The player preloads during the final 20 seconds (or final fifth of short media). Episode switching can reuse that resolved source for up to 30 seconds, with matching audio, quality and route settings. If a fresh stream fails its route check, the player retries with another provider. On TV the end prompt has its own focus window: press OK to advance, or move right for Replay and Cancel autoplay. Back exits playback.
+The player preloads during the final 20 seconds (or final fifth of short media). A prefetch stays eligible for up to one minute to cover the full autoplay countdown. Navigation holds it for at most 30 seconds and respects the original expiry, audio, quality and route settings. If a fresh stream fails its route check, the player retries with another provider. On TV the end prompt has its own focus window: press OK to advance, or move right for Replay and Cancel autoplay. Back exits playback.
 
 Streams come from third-party sites. If their markup changes, episode resolution breaks until the provider is updated.
 
@@ -151,11 +151,11 @@ Pause and Cancel keep partial files. Resume or Retry continues from verified che
 
 Bulk cleanup covers failed and cancelled entries in the current filter. To delete completed episodes in bulk, open Completed. Review the episode names and sizes before confirming. Offline autoplay requires the immediately following episode with the same audio and prefers the current quality. Use the episode picker to jump over a gap. The sleep timer keeps its original deadline across episodes.
 
-Running download counters update immediately on screen and are persisted at most every five seconds while they change. Pause, completion and other lifecycle/metadata changes flush immediately. Download checkpoints keep their existing resume behavior and storage format.
+Running download counters update immediately on screen and are saved at most every five seconds while they change. Pause, completion and other state changes trigger an immediate save. Skianime saves the request before scheduling a download. If the app closes between those steps, the download appears as **Paused** after restart. Select **Resume** to continue from its checkpoint.
 
 ## Watch-data backups
 
-Watch history, local library membership and download records migrate to Room on a background thread. The app keeps a compatible preference copy for rollback. Removing a favorite keeps its library status if it has one. Playback marks an episode watched locally and queues connected-account sync at 90% or at playback end, while retaining the exact resume point until the episode ends.
+Watch history, local library membership and download records migrate to Room on a background thread. The app keeps a compatible preference copy for rollback and merges edits made while Room is unavailable when it reopens. Removing a favorite keeps its library status if it has one. Playback marks an episode watched locally and queues connected-account sync at 90% or at playback end, while retaining the exact resume point until the episode ends.
 
 Settings exports the existing version-1 JSON format. Import accepts UTF-8 files up to 2 MiB and validates the complete backup before changing saved data. Unsupported versions, invalid IDs/progress and duplicate entries are rejected. Continue Watching is limited to 24 entries. Imported keys replace their matching saved values; keys absent from the backup are preserved. Account credentials are not included.
 

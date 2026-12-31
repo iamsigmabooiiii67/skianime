@@ -49,6 +49,17 @@ class SourceProxyApiTest {
     }
 
     @Test
+    fun staleStatusIsClearedAfterSwitchingToALegacyCatalog() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"providers":[],"catalogNeedsRefresh":true}"""))
+        api.providers()
+        assertTrue(api.catalogNeedsRefresh)
+        api.resetAccess()
+        server.enqueue(MockResponse().setBody("""{"providers":[]}"""))
+        api.providers()
+        assertFalse(api.catalogNeedsRefresh)
+    }
+
+    @Test
     fun loadsNewProvidersAndFiltersByImplementationAndAudio() = runBlocking {
         server.enqueue(
             MockResponse().setBody(

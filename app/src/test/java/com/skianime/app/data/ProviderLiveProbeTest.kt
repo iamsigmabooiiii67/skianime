@@ -56,8 +56,8 @@ class ProviderLiveProbeTest {
                         val ms = (System.nanoTime() - start) / 1_000_000
                         val source = result.getOrNull()
                         val outcome = if (source != null) {
-                            "${source.kind}, ${source.subtitles.size} subtitles, host=${java.net.URI(source.url).host}"
-                        } else result.exceptionOrNull()?.message.orEmpty().replace(Regex("https?://\\S+"), "[URL]")
+                            "${source.kind}, ${source.subtitles.size} subtitles"
+                        } else result.exceptionOrNull()?.javaClass?.simpleName ?: "Unavailable"
                         println("LIVE $name ${audio.label} ep92 ${ms}ms: $outcome")
                         audio to (source != null && source.kind != PlaybackKind.EMBED && source.audio == audio)
                     }

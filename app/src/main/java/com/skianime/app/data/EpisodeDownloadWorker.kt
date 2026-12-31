@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.BackoffPolicy
@@ -26,18 +27,42 @@ import com.skianime.app.SkianimeApp
 import java.io.IOException
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 data class DownloadChoice(val episode: Int, val audio: AudioPreference, val quality: String)
 
 object EpisodeDownloads {
+    private const val DOWNLOAD_TAG = "episode-download"
+
+    // Room and WorkManager cannot commit atomically. If the process died between
+    // them, make the interrupted request resumable without starting a second copy.
+    internal fun recoverOnStart(app: SkianimeApp) {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val store = app.container.downloads
+                if (store.restoredWorkIds.isEmpty()) return@launch
+                val work = WorkManager.getInstance(app).getWorkInfosByTagFlow(DOWNLOAD_TAG).first()
+                store.recoverInterruptedWork(work.filterNot { it.state.isFinished }.map { it.id.toString() }.toSet())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Log.w("EpisodeDownloads", "Could not check saved download jobs")
+            }
+        }
+    }
+
     fun enqueue(
         context: Context,
         anime: Anime,
@@ -53,13 +78,16 @@ object EpisodeDownloads {
             quality = choice.quality,
             folderUri = folderUri
         )
-        (context.applicationContext as SkianimeApp).container.downloads.put(entry)
-        WorkManager.getInstance(context).enqueueUniqueWork(entry.id, ExistingWorkPolicy.KEEP, request)
+        val app = context.applicationContext as SkianimeApp
+        app.container.downloads.putAll(listOf(entry)) {
+            WorkManager.getInstance(app).enqueueUniqueWork(entry.id, ExistingWorkPolicy.KEEP, request)
+        }
         return request
     }
 
     fun enqueueBatch(context: Context, anime: Anime, episodes: List<Int>, audio: AudioPreference, quality: String, folder: String): Int {
-        val store = (context.applicationContext as SkianimeApp).container.downloads
+        val app = context.applicationContext as SkianimeApp
+        val store = app.container.downloads
         val requests = mutableListOf<OneTimeWorkRequest>()
         val entries = mutableListOf<EpisodeDownload>()
         episodes.distinct().filter { it > 0 }.take(100).forEach { episode ->
@@ -72,8 +100,9 @@ object EpisodeDownloads {
             }
         }
         if (requests.isNotEmpty()) {
-            store.putAll(entries)
-            WorkManager.getInstance(context).enqueue(requests)
+            store.putAll(entries) { ids ->
+                WorkManager.getInstance(app).enqueue(requests.filter { it.id.toString() in ids })
+            }
         }
         return requests.size
     }
@@ -89,12 +118,17 @@ object EpisodeDownloads {
     }
 
     fun resume(context: Context, id: String) {
-        val store = (context.applicationContext as SkianimeApp).container.downloads
+        val app = context.applicationContext as SkianimeApp
+        val store = app.container.downloads
         val entry = store.get(id) ?: return
         if (entry.state in setOf(DownloadState.RUNNING, DownloadState.QUEUED, DownloadState.COMPLETE)) return
         val request = request(context, id)
-        store.update(id) { it.copy(state = DownloadState.QUEUED, message = null, workId = request.id.toString()) }
-        WorkManager.getInstance(context).enqueueUniqueWork(id, ExistingWorkPolicy.REPLACE, request)
+        store.update(id, afterSave = {
+            WorkManager.getInstance(app).enqueueUniqueWork(id, ExistingWorkPolicy.REPLACE, request)
+        }) {
+            if (it.workId != entry.workId || it.state != entry.state) it
+            else it.copy(state = DownloadState.QUEUED, message = null, workId = request.id.toString())
+        }
     }
 
     private fun request(context: Context, id: String? = null): OneTimeWorkRequest {
@@ -104,7 +138,7 @@ object EpisodeDownloads {
                 if (settings.downloadWifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED).build())
             .setInputData(if (id == null) workDataOf() else workDataOf("download_id" to id))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .addTag("episode-download")
+            .addTag(DOWNLOAD_TAG)
             .build()
     }
 
@@ -113,14 +147,16 @@ object EpisodeDownloads {
     }
 
     private fun stop(context: Context, id: String, state: DownloadState) {
-        val store = (context.applicationContext as SkianimeApp).container.downloads
+        val app = context.applicationContext as SkianimeApp
+        val store = app.container.downloads
         val entry = store.get(id) ?: return
         if (entry.state !in setOf(DownloadState.QUEUED, DownloadState.RUNNING)) return
-        store.update(id) {
-            if (it.state in setOf(DownloadState.QUEUED, DownloadState.RUNNING))
+        store.update(id, afterSave = {
+            runCatching { UUID.fromString(entry.workId) }.getOrNull()?.let { WorkManager.getInstance(app).cancelWorkById(it) }
+        }) {
+            if (it.workId == entry.workId && it.state in setOf(DownloadState.QUEUED, DownloadState.RUNNING))
                 it.copy(state = state, message = if (state == DownloadState.PAUSED) "Paused" else "Cancelled") else it
         }
-        runCatching { UUID.fromString(entry.workId) }.getOrNull()?.let { WorkManager.getInstance(context).cancelWorkById(it) }
     }
 
     suspend fun remove(context: Context, id: String, expected: EpisodeDownload? = null) = withContext(Dispatchers.IO) {
@@ -147,19 +183,55 @@ internal fun checkpointFile(context: Context, id: String): File =
 class DownloadActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getStringExtra("download_id") ?: return
-        if (intent.action == "com.skianime.app.DOWNLOAD_PAUSE") EpisodeDownloads.pause(context, id)
-        else if (intent.action == "com.skianime.app.DOWNLOAD_CANCEL") EpisodeDownloads.cancel(context, id)
+        val pause = when (intent.action) {
+            "com.skianime.app.DOWNLOAD_PAUSE" -> true
+            "com.skianime.app.DOWNLOAD_CANCEL" -> false
+            else -> return
+        }
+        val app = context.applicationContext
+        val pending = goAsync()
+        actions.execute {
+            try {
+                if (pause) EpisodeDownloads.pause(app, id) else EpisodeDownloads.cancel(app, id)
+            } catch (_: Exception) {
+                Log.w("EpisodeDownloads", "Could not apply notification action")
+            } finally {
+                pending?.finish()
+            }
+        }
+    }
+
+    private companion object {
+        // Cold-start hydration and save barriers must not block onReceive or the storage lane.
+        val actions = Dispatchers.IO.limitedParallelism(1).asExecutor()
+    }
+}
+
+internal suspend fun DownloadStore.finishAttempt(downloadId: String, workId: String, succeeded: Boolean, acquired: Boolean) {
+    withContext(NonCancellable + Dispatchers.IO) {
+        try {
+            if (!succeeded) update(downloadId) {
+                if (it.workId == workId && it.state == DownloadState.RUNNING)
+                    it.copy(state = DownloadState.QUEUED, message = "Interrupted; saved files retained") else it
+            }
+        } finally {
+            if (acquired) DownloadSlots.release(downloadId)
+        }
     }
 }
 
 class EpisodeDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val container = (context.applicationContext as SkianimeApp).container
-    private val store = container.downloads
     private val downloadId = params.inputData.getString("download_id") ?: id.toString()
     private var succeeded = false
     private var acquired = false
 
     override suspend fun doWork(): Result {
+        val store = try {
+            withContext(Dispatchers.IO) { container.downloads }
+        } catch (_: ExecutionException) {
+            return Result.retry()
+        }
         var entry = store.get(downloadId) ?: return Result.failure()
         if (entry.workId != id.toString()) return Result.failure()
         if (entry.state in setOf(DownloadState.CANCELLED, DownloadState.PAUSED, DownloadState.COMPLETE)) return Result.failure()
@@ -246,22 +318,19 @@ class EpisodeDownloadWorker(context: Context, params: WorkerParameters) : Corout
         } catch (failure: Exception) {
             val retry = failure is IOException && runAttemptCount < 3 &&
                 !Regex("permission|writable|folder|space", RegexOption.IGNORE_CASE).containsMatchIn(failure.message.orEmpty())
-            store.update(downloadId) {
-                if (it.workId != id.toString() || it.state in setOf(DownloadState.CANCELLED, DownloadState.PAUSED)) it
-                else it.copy(state = if (retry) DownloadState.QUEUED else DownloadState.FAILED, source = null,
-                    message = if (retry) "Connection interrupted; retrying from saved files" else failure.message ?: "Download failed")
+            try {
+                store.update(downloadId) {
+                    if (it.workId != id.toString() || it.state in setOf(DownloadState.CANCELLED, DownloadState.PAUSED)) it
+                    else it.copy(state = if (retry) DownloadState.QUEUED else DownloadState.FAILED, source = null,
+                        message = if (retry) "Connection interrupted; retrying from saved files" else failure.message ?: "Download failed")
+                }
+            } catch (_: IOException) {
+                return if (retry) Result.retry() else Result.failure()
             }
             container.mediaRoutes.invalidate(entry.source)
             if (retry) Result.retry() else Result.failure()
         } finally {
-            if (!succeeded) {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    store.update(downloadId) {
-                        if (it.workId == id.toString() && it.state == DownloadState.RUNNING) it.copy(state = DownloadState.QUEUED, message = "Interrupted; saved files retained") else it
-                    }
-                }
-            }
-            if (acquired) withContext(NonCancellable) { DownloadSlots.release(downloadId) }
+            store.finishAttempt(downloadId, id.toString(), succeeded, acquired)
         }
     }
 
@@ -278,7 +347,7 @@ class EpisodeDownloadWorker(context: Context, params: WorkerParameters) : Corout
             Intent(applicationContext, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val entry = store.get(downloadId)
+        val entry = if (container.localReady.value) container.downloads.get(downloadId) else null
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(entry?.anime?.displayTitle ?: "Episode download")

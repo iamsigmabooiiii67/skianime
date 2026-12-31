@@ -59,7 +59,8 @@ internal suspend fun firstSource(
             // The server can wait on its own providers while a TV runs one local resolver.
             val limit = when {
                 !parallel -> 1
-                overlapServer && pending.any { it.first === attempts.first() } -> 2
+                overlapServer && attempts.isNotEmpty() && (queued.firstOrNull() === attempts.first() ||
+                    pending.any { it.first === attempts.first() }) -> 2
                 else -> concurrency.coerceAtLeast(1)
             }
             while (pending.size < limit && queued.isNotEmpty()) {

@@ -26,10 +26,10 @@ private fun MacrobenchmarkScope.launch() {
     startActivityAndWait(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         .setComponent(ComponentName(APP, "$APP.MainActivity"))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+    assertTrue("App navigation did not become ready", device.wait(Until.hasObject(By.text("Settings")), 10_000))
 }
 
 private fun MacrobenchmarkScope.settings() {
-    assertTrue("Settings navigation is missing", device.wait(Until.hasObject(By.text("Settings")), 10_000))
     device.findObject(By.text("Settings")).click()
     assertTrue("Settings did not open", device.wait(Until.hasObject(By.text("Appearance")), 10_000))
     device.waitForIdle()

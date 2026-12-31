@@ -6,6 +6,9 @@ import android.content.SharedPreferences
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -324,6 +327,46 @@ class DownloadStoreTest {
 
         assertEquals(replaced, store().get(entry.id))
         assertEquals(afterReplacement, prefs.writes)
+    }
+
+    @Test
+    fun restartMakesOnlyOrphanedAttemptsResumable() {
+        store().putAll(listOf(entry("running"), entry("orphan", DownloadState.QUEUED),
+            entry("resumed"), entry("cancelled"), entry("missing").copy(bytes = 99L)))
+        val restored = store()
+        restored.update("resumed") { it.copy(workId = "replacement", state = DownloadState.QUEUED) }
+        restored.update("cancelled") { it.copy(state = DownloadState.CANCELLED) }
+        restored.put(entry("new", DownloadState.QUEUED))
+        restored.recoverInterruptedWork(setOf(restored.get("running")!!.workId))
+
+        val reopened = store()
+        assertEquals(DownloadState.RUNNING, reopened.get("running")?.state)
+        assertEquals(DownloadState.PAUSED, reopened.get("orphan")?.state)
+        assertEquals(DownloadState.PAUSED, reopened.get("missing")?.state)
+        assertEquals(99L, reopened.get("missing")?.bytes)
+        assertEquals(DownloadState.CANCELLED, reopened.get("cancelled")?.state)
+        assertEquals(DownloadState.QUEUED, reopened.get("resumed")?.state)
+        assertEquals(DownloadState.QUEUED, reopened.get("new")?.state)
+    }
+
+    @Test
+    fun failureWhileRequeuingAnInterruptedWorkerStillReleasesItsSlot() = runBlocking {
+        val store = store()
+        val active = entry("interrupted")
+        store.put(active)
+        val failure = IllegalStateException("fixture save failed")
+        prefs.failure = failure
+        DownloadSlots.acquire(active.id, MutableStateFlow(1))
+        try {
+            val observed = runCatching {
+                store.finishAttempt(active.id, active.workId, succeeded = false, acquired = true)
+            }.exceptionOrNull()
+            assertTrue(observed is IllegalStateException)
+            assertEquals(failure.message, observed?.message)
+            withTimeout(2_000) { DownloadSlots.awaitIdle(active.id) }
+        } finally {
+            DownloadSlots.release(active.id)
+        }
     }
 
     @Test

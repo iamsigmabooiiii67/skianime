@@ -1,6 +1,5 @@
 package com.skianime.app.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -35,14 +34,18 @@ import com.skianime.app.ui.theme.LocalDeviceProfile
 internal fun SourceSheet(
     statuses: List<SourceStatus>,
     needsAccess: Boolean,
+    catalogStale: Boolean,
     current: String?,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     PlayerPanel("Sources", onDismiss) {
         Text(
-            text = if (needsAccess) "Showing on-device sources. Connect in Settings → Source access to use this server."
-                else "Times show how long each source took to return a stream.",
+            text = when {
+                needsAccess -> "Showing on-device sources. Connect in Settings → Source access to use this server."
+                catalogStale -> "The server list may be out of date. Check the live results below."
+                else -> "Times show how long each source took to return a stream."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)

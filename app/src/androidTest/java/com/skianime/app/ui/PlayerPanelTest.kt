@@ -34,6 +34,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -322,10 +324,10 @@ class PlayerPanelTest {
         }
         awaitEvent { ends.get() > 0 }
         assertEquals(1, starts.get())
+        if (tvRun) awaitFocusedAction("Next episode")
         rule.onNodeWithText("Episode 13").assertIsDisplayed()
         screenshot("player-end.png")
         if (tvRun) {
-            rule.onNodeWithText("Next episode").assertIsFocused()
             remoteKey(KeyEvent.KEYCODE_DPAD_RIGHT)
             rule.onNodeWithText("Replay").assertIsFocused()
             remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -409,9 +411,9 @@ class PlayerPanelTest {
             }
         }
         awaitPlayback { ended.value }
+        if (device.tv) awaitFocusedAction("Next episode")
         val next = rule.onNodeWithText("Next episode").assertIsDisplayed()
         if (device.tv) {
-            next.assertIsFocused()
             remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
         } else next.performClick()
         awaitPlayback { nextFrameMs >= 0 }
@@ -430,6 +432,11 @@ class PlayerPanelTest {
         awaitPlayback { timer.expired && !player().playWhenReady && !view().keepScreenOn }
         rule.runOnIdle { player().play() }
         awaitPlayback { !timer.blocksAutoplay && player().isPlaying && view().keepScreenOn }
+    }
+
+    @Test
+    fun completingDownloadedEpisodeMarksItWatchedAndPlaysItsVerifiedSuccessor() {
+        OfflineEpisodeTransition(rule).verify()
     }
 
     @Test
@@ -547,7 +554,7 @@ class PlayerPanelTest {
         repeat(7) { remoteKey(down) }
         rule.onNodeWithText("Screen lock").assertIsDisplayed().assertIsFocused()
         remoteKey(ok)
-        rule.onNodeWithText("Unlock").assertIsFocused()
+        awaitFocusedAction("Unlock")
         remoteKey(right)
         rule.onNodeWithText("Unlock").assertIsFocused()
         remoteKey(ok)
@@ -570,6 +577,13 @@ class PlayerPanelTest {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         assertTrue("Could not send ${KeyEvent.keyCodeToString(code)}", device.pressKeyCode(code))
         rule.waitForIdle()
+    }
+
+    private fun awaitFocusedAction(label: String) {
+        // Dialog window focus can arrive a frame later than Compose idleness on a TV.
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(hasText(label, substring = true) and isFocused()).fetchSemanticsNodes().size == 1
+        }
     }
 
     @OptIn(UnstableApi::class)
@@ -599,19 +613,49 @@ class PlayerPanelTest {
                 })
             if (blocked.value) PlayerAction("Dismiss", { blocked.value = false }, Modifier.initialPlayerFocus())
         }
-        rule.onNodeWithText("Next episode", substring = true).assertIsFocused()
+        awaitFocusedAction("Next episode")
         remoteKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         remoteKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         rule.onNodeWithText("Cancel autoplay").assertIsFocused()
         remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        rule.onNodeWithText("Next episode").assertIsFocused()
+        awaitFocusedAction("Next episode")
         remoteKey(KeyEvent.KEYCODE_ENTER)
         assertEquals(1, next.get())
-        rule.onNodeWithText("Dismiss").assertIsFocused()
+        awaitFocusedAction("Dismiss")
         remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        rule.onNodeWithText("Next episode").assertIsFocused()
+        awaitFocusedAction("Next episode")
         remoteKey(KeyEvent.KEYCODE_DPAD_CENTER)
         assertEquals(2, next.get())
+    }
+
+    @Test
+    fun finalEpisodeFocusesReplayAndAllowsTheTvBackButton() {
+        if (!rule.activity.deviceProfile().tv) return
+        val backs = AtomicInteger()
+        rule.setContent {
+            EpisodeEndOverlay(null, autoplay = true, onBack = { backs.incrementAndGet() },
+                onReplay = { error("Unexpected replay") }, onNext = { error("No next episode") })
+        }
+        awaitFocusedAction("Replay")
+        remoteKey(KeyEvent.KEYCODE_BACK)
+        rule.waitUntil(5_000) { backs.get() == 1 }
+    }
+
+    @Test
+    fun replayCancelsTheCountdownBeforeStartingAnotherEpisode() {
+        val next = AtomicInteger()
+        val replay = AtomicInteger()
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            EpisodeEndOverlay(13, autoplay = true, countdownSeconds = 3, onReplay = { replay.incrementAndGet() },
+                onNext = { next.incrementAndGet() })
+        }
+        rule.mainClock.advanceTimeBy(2_750)
+        rule.onNodeWithText("Replay").performClick()
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.mainClock.autoAdvance = true
+        assertEquals(1, replay.get())
+        assertEquals(0, next.get())
     }
 
     @Test

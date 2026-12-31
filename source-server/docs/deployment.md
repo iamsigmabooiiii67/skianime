@@ -54,7 +54,7 @@ curl --fail -H 'User-Agent: ski-animeapp/1.1' https://api.banime.top/api/health
 |---|---|
 | `GET /api/health` | Public configuration status |
 | `GET /api/v1/access` | Validate an operator-issued device key; returns `deviceAccess: true` only for a registered device |
-| `GET /api/v1/providers` | Verified providers with `id`, `name`, `audio`, `languages` and `implemented` |
+| `GET /api/v1/providers` | Registered providers and `catalogNeedsRefresh`, set when the last successful check is missing, in the future or at least seven days old |
 | `POST /api/v1/resolve` | Resolve one exact episode, optionally pinning a provider |
 | `GET`, `HEAD /api/proxy` | Pass `url` and `referer` as encoded query values. Supports byte ranges and HLS children. |
 | `POST /api/v1/pair/*` | [Encrypted device pairing](pairing.md) with a separate `X-Pairing-Secret` for operations after create or claim |

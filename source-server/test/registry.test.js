@@ -1,11 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { verifiedRegistry } from "../scripts/provider-coverage.mjs";
-import { createProviders } from "../src/providers/index.js";
+import { createProviders, needsRecheck } from "../src/providers/index.js";
 import { createResolver, validateResolveRequest } from "../src/resolver.js";
 
 const cases = ["one", "two", "three"].map((label) => ({ label, episode: 1 }));
 const checks = (providerId, audio) => cases.map(({ label, episode }) => ({ providerId, audio, case: label, episode }));
+
+test("registry freshness expires after one week and unknown timestamps require rechecking", () => {
+  const checkedAt = "2026-06-01T00:00:00Z";
+  assert.equal(needsRecheck(checkedAt, Date.parse("2026-06-07T23:59:59Z")), false);
+  assert.equal(needsRecheck(checkedAt, Date.parse("2026-06-08T00:00:00Z")), true);
+  assert.equal(needsRecheck(checkedAt, Date.parse("2026-05-30T00:00:00Z")), true);
+  assert.equal(needsRecheck(undefined), true);
+});
 
 test("publication needs distinct titles, two verified providers and both audio modes for every case", () => {
   const sub = checks("first", "sub");

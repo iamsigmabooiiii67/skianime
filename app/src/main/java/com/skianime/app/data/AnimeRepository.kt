@@ -28,6 +28,7 @@ class AnimeRepository(
     private val homeSeason = HomeShelf()
     private val homeTrending = HomeShelf()
     internal val sourceAccessRequired get() = sourceProxy.needsAccess
+    internal val sourceCatalogStale get() = sourceProxy.catalogNeedsRefresh
 
     suspend fun seasonal(page: Int = 1, refresh: Boolean = false): List<Anime> =
         if (page == 1) homeSeason.load(refresh) { anilist.seasonal() } else anilist.seasonal(page)
@@ -228,7 +229,7 @@ class AnimeRepository(
                 timeoutMs = timeoutMs,
                 concurrency = concurrency,
                 allowEmbed = allowEmbed,
-                staggerMs = if (tryServer && !preferLocal) SourceLookupBudgets.FALLBACK_STAGGER_MS else 0L,
+                staggerMs = if (tryServer && !preferLocal && !sourceCatalogStale) SourceLookupBudgets.FALLBACK_STAGGER_MS else 0L,
                 overlapServer = tryServer && !preferLocal && !allowEmbed && concurrency == 1
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {

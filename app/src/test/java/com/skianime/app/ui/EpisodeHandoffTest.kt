@@ -13,6 +13,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EpisodeHandoffTest {
@@ -126,6 +127,19 @@ class EpisodeHandoffTest {
     }
 
     @Test
+    fun prefetchSurvivesTheLongestCountdownButKeepsTheOriginalExpiry() {
+        val clock = Clock()
+        val prefetch = clock.handoff(PREFETCH_HANDOFF_AGE_MS)
+        val navigation = clock.handoff()
+        assertTrue(prefetch.prepare(prepared()))
+        clock.advance(50_000)
+        val next = requireNotNull(prefetch.take(42, 2, AudioPreference.SUB))
+        assertTrue(navigation.prepare(next))
+        clock.advance(10_000)
+        assertNull(navigation.take(42, 2, AudioPreference.SUB))
+    }
+
+    @Test
     fun preloadingTimeCountsTowardTheSourceLifetime() {
         val clock = Clock()
         val prefetch = clock.handoff(MAX_PREPARED_EPISODE_AGE_MS)
@@ -163,7 +177,7 @@ class EpisodeHandoffTest {
         val cached = requireNotNull(prefetch.take(42, 2, AudioPreference.SUB))
 
         clock.advance(2_000)
-        navigation.prepare(cached)
+        assertFalse(navigation.prepare(cached))
 
         assertNull(navigation.take(42, 2, AudioPreference.SUB))
     }

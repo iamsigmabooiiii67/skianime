@@ -55,9 +55,18 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // Robolectric fetches its Android jars outside Gradle. Shared GitHub runners
+        // can hit Maven Central's rate limit partway through the suite.
+        val inActions = System.getenv("GITHUB_ACTIONS") == "true"
+        val robolectricCache = gradle.gradleUserHomeDir.resolve("caches/skianime-robolectric")
         unitTests.all {
             it.maxHeapSize = "1536m"
-            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            if (inActions) {
+                it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+                it.systemProperty("maven.repo.local", robolectricCache.absolutePath)
+            } else {
+                it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            }
             it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
     }

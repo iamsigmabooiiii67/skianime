@@ -157,7 +157,7 @@ internal fun PlayerScreen(
     val nextQuality = device.sourceQuality(titlePreferences.qualityHeight)
     var streamQuality by remember(audioPreference) { mutableStateOf(nextQuality) }
     val prefetchedEpisode = remember(animeId, audioPreference, nextQuality, relayUrl, relayToken) {
-        EpisodeHandoff()
+        EpisodeHandoff(PREFETCH_HANDOFF_AGE_MS)
     }
     var sources by remember(animeId, episode, audioPreference) {
         mutableStateOf<EpisodeSources?>(null)
@@ -229,7 +229,7 @@ internal fun PlayerScreen(
             val offlineDownload = OfflineAvailabilityCache { isOfflineEpisodeAvailable(context, it) }
                 .firstPlayable(copies, downloads::get)
             if (offlineDownload != null) {
-                if (leaving) return@LaunchedEffect
+                if (leaving || pendingEpisode != target) return@LaunchedEffect
                 leaving = true
                 handoff.clear()
                 prefetchedEpisode.clear()
@@ -239,13 +239,17 @@ internal fun PlayerScreen(
             val cached = prefetchedEpisode.take(animeId, target, audioPreference, nextQuality, relayUrl, relayToken)
             val prepared = prepareEpisodeSwitch(container, media, target, audioPreference, nextQuality,
                 cached, relayUrl, relayToken, isTv)
-            if (leaving) return@LaunchedEffect
+            if (leaving || pendingEpisode != target) return@LaunchedEffect
+            if (!handoff.prepare(prepared.episode, nextQuality, relayUrl, relayToken, prepared.resolvedAtMs)) {
+                container.repo.invalidateSource(animeId, target, audioPreference, prepared.episode.sources.provider)
+                error("The stream for episode $target expired. Please try again.")
+            }
             leaving = true
-            handoff.prepare(prepared.episode, nextQuality, relayUrl, relayToken, prepared.resolvedAtMs)
             navigateToEpisode(target, null)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            if (pendingEpisode != target) return@LaunchedEffect
             leaving = false
             handoff.clear()
             episodeSwitchError = failure.message ?: "Could not resolve episode $target"
@@ -801,6 +805,7 @@ internal fun PlayerScreen(
     if (showSourceSheet) {
         SourceSheet(
             needsAccess = container.repo.sourceAccessRequired,
+            catalogStale = container.repo.sourceCatalogStale,
             statuses = if (sourceStatuses.isEmpty()) {
                 container.repo.sourceOptions(audioPreference)
                     .map { SourceStatus(it, ProbeState.CHECKING, null, null) }

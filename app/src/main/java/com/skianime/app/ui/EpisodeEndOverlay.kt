@@ -30,17 +30,19 @@ internal fun EpisodeEndOverlay(
         if (!countdownActive) return@LaunchedEffect
         while (secondsLeft > 0) {
             delay(1_000)
+            if (cancelled || sleepTimer?.blocksAutoplay == true) return@LaunchedEffect
             secondsLeft--
         }
+        if (cancelled || sleepTimer?.blocksAutoplay == true) return@LaunchedEffect
         cancelled = true
-        if (sleepTimer?.blocksAutoplay != true) currentOnNext()
+        currentOnNext()
     }
     if (blocked) return
     EpisodeEndCard(
         title, nextEpisode, secondsLeft.takeIf { countdownActive }, countdownSeconds,
-        onReplay = { sleepTimer?.resumeManually(); onReplay() },
+        onReplay = { cancelled = true; sleepTimer?.resumeManually(); onReplay() },
         onNext = { cancelled = true; sleepTimer?.resumeManually(); onNext() },
         onCancel = { cancelled = true },
-        onBack = onBack
+        onBack = { cancelled = true; onBack() }
     )
 }

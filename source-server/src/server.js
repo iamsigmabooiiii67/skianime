@@ -7,7 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { loadConfig, PROVIDERS, publicProvider } from "./config.js";
 import { AppError, errorResponse } from "./errors.js";
 import { checkBearer, checkDeviceKey } from "./security.js";
-import { createProviders } from "./providers/index.js";
+import { createProviders, needsRecheck, readRegistry } from "./providers/index.js";
 import { createResolver, validateResolveRequest } from "./resolver.js";
 import { copyUpstreamHeaders, fetchRelayResource } from "./relay.js";
 import { createPairing } from "./pairing.js";
@@ -106,7 +106,8 @@ function remoteKey(request, trustProxy) {
 
 export function createApp({
   config = loadConfig(),
-  providers = createProviders({ animeOnsen: config.animeOnsen }),
+  registry = readRegistry(),
+  providers = createProviders({ animeOnsen: config.animeOnsen, providerStatus: registry.providers }),
   fetchImpl = fetch,
   logger = console,
   resolverOptions = {},
@@ -186,7 +187,11 @@ export function createApp({
     }
     if (path === "/api/v1/providers" && request.method === "GET") {
       const registered = new Map([...providers.values()].filter((provider) => provider.implemented !== false && provider.enabled !== false).map((provider) => [provider.id, provider]));
-      sendJson(response, 200, { providers: PROVIDERS.filter((provider) => provider.implemented && registered.has(provider.id)).map((provider) => publicProvider({ ...provider, audio: registered.get(provider.id).verifiedAudio || provider.audio })) }, requestId);
+      sendJson(response, 200, {
+        catalogNeedsRefresh: needsRecheck(registry.checkedAt),
+        providers: PROVIDERS.filter(provider => provider.implemented && registered.has(provider.id))
+          .map(provider => publicProvider({ ...provider, audio: registered.get(provider.id).verifiedAudio || provider.audio }))
+      }, requestId);
       return;
     }
 

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.room.Room
+import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -215,6 +216,116 @@ class LocalPersistenceTest {
         assertEquals("1,3", watch.getString("watched_42", null))
         assertEquals("4", watch.getString("watched_99", null))
         assertEquals("[]", library.getString("entries", null))
+    }
+
+    @Test
+    fun fallbackEditsSurviveAnInterruptedMirrorWithoutRevertingUnrelatedRoomRows() {
+        val oldLibrary = """[{"id":42,"favorite":true},{"id":7,"favorite":true}]"""
+        library.edit().putString("entries", oldLibrary).commit()
+        watch.edit().putString("watched_42", "1").commit()
+        val stores = start()
+        stores.library.clear(42)
+        stores.watch.setEpisodeWatched(42, 2, true)
+        close()
+
+        // A stale mirror survives process death, then Room cannot open on the next run.
+        library.edit().clear().putString("entries", oldLibrary).commit()
+        watch.edit().clear().putString("watched_42", "1").commit()
+        disk = LocalPersistence(context) { throw IOException("fixture unavailable") }
+        val fallback = LocalStores(context, disk)
+        fallback.library.clear(7)
+        fallback.library.setFavorite(Anime(9, titleRomaji = "New"), true)
+        fallback.watch.setEpisodeWatched(99, 4, true)
+        close()
+
+        val restored = start()
+        assertEquals(listOf(9), restored.library.entries.value.map { it.anime.id })
+        assertEquals(setOf(1, 2), restored.watch.watchedEpisodes(42))
+        assertEquals(setOf(4), restored.watch.watchedEpisodes(99))
+        assertEquals("1,2", watch.getString("watched_42", null))
+        assertEquals(listOf("9"), rows(LocalCollection.LIBRARY).map { it.itemKey })
+        restored.library.clear(9)
+        close()
+        assertTrue(start().library.entries.value.isEmpty())
+    }
+
+    @Test
+    fun workDispatchFollowsDurableSnapshotsAndSkipsWithdrawnAndSupersededRequests() {
+        val writes = ArrayDeque<Runnable>()
+        val actions = mutableListOf<String>()
+        val table = LocalTable(emptyMap(), Executor { writes.addLast(it) }) { snapshot ->
+            val item = JSONObject(snapshot.getValue("one"))
+            actions += "save ${item.getString("workId")} ${item.getString("state")}"
+        }
+        val store = DownloadStore(table)
+        val first = EpisodeDownload("one", anime, 1, AudioPreference.SUB, "720p", "file:///fixture")
+        store.putAll(listOf(first, first.copy(id = "two", workId = "two", episode = 2))) { ids ->
+            actions += "start ${ids.joinToString()}"
+        }
+        store.update("two", afterSave = { actions += "cancel two" }) { it.copy(state = DownloadState.PAUSED) }
+        assertEquals(DownloadState.PAUSED, store.inventory.value.first { it.id == "two" }.state)
+        assertTrue(actions.isEmpty())
+        writes.removeFirst().run()
+        assertEquals(listOf("save one QUEUED", "start one"), actions)
+
+        actions.clear()
+        store.update("one", afterSave = { actions += "cancel one" }) { it.copy(state = DownloadState.PAUSED) }
+        repeat(20) { attempt ->
+            store.update("one", afterSave = { actions += "start $attempt" }) {
+                it.copy(state = DownloadState.QUEUED, workId = "work-$attempt")
+            }
+            if (attempt < 19) store.update("one", afterSave = { actions += "cancel $attempt" }) {
+                it.copy(state = DownloadState.PAUSED)
+            }
+        }
+        assertEquals("work-19", store.get("one")?.workId)
+        assertTrue(actions.isEmpty())
+        assertEquals(1, writes.size)
+        writes.removeFirst().run()
+        assertEquals(listOf("save work-19 QUEUED", "cancel one", "start 19"), actions)
+    }
+
+    @Test
+    fun rejectedStartIsRetryableAndDoesNotDiscardAnotherPendingStart() {
+        val writes = ArrayDeque<Runnable>()
+        val started = mutableListOf<String>()
+        var durable = emptyMap<String, String>()
+        val store = DownloadStore(LocalTable(emptyMap(), Executor { writes.addLast(it) }) { durable = it })
+        val first = EpisodeDownload("one", anime, 1, AudioPreference.SUB, "720p", "file:///fixture")
+        store.putAll(listOf(first)) { error("fixture scheduler rejected the request") }
+        store.putAll(listOf(first.copy(id = "two", workId = "two", episode = 2))) { started.addAll(it) }
+        writes.removeFirst().run()
+        assertEquals(listOf("two"), started)
+        assertEquals(DownloadState.FAILED, store.get("one")?.state)
+        writes.removeFirst().run()
+        assertEquals("FAILED", JSONObject(durable.getValue("one")).getString("state"))
+        assertEquals("QUEUED", JSONObject(durable.getValue("two")).getString("state"))
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test
+    fun failedSaveDoesNotStartWorkAndWorkerSeesTheOriginalIoFailure() {
+        val failure = IOException("fixture full")
+        val writes = ArrayDeque<Runnable>()
+        var attempts = 0
+        var starts = 0
+        val table = LocalTable(emptyMap(), Executor { writes.addLast(it) }) {
+            if (++attempts == 1) throw failure
+        }
+        val store = DownloadStore(table)
+        val entry = EpisodeDownload("one", anime, 1, AudioPreference.SUB, "720p", "file:///fixture")
+        store.putAll(listOf(entry)) { starts++ }
+        writes.removeFirst().run()
+        assertEquals(0, starts)
+        // The next full snapshot supersedes the delayed retry, carrying its pending start.
+        store.put(entry.copy(id = "two", workId = "two"))
+        writes.removeFirst().run()
+        assertEquals(1, starts)
+        assertTrue(writes.isEmpty())
+
+        val failed = CompletableFuture<Unit>().apply { completeExceptionally(failure) }
+        val observed = CompletableFuture.supplyAsync { runCatching { failed.awaitOnWorker() }.exceptionOrNull() }
+        assertSame(failure, observed.get(5, TimeUnit.SECONDS))
     }
 
     @Test

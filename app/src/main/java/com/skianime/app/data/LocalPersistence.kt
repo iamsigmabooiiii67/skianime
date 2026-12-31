@@ -9,6 +9,7 @@ import androidx.room.Room
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +93,7 @@ internal enum class LocalCollection(val file: String) {
 
 private const val ENTRIES = "entries"
 private const val GENERATION = "room_generation"
+private const val FALLBACK_EDITS = "room_fallback_edits"
 private const val TAG = "LocalPersistence"
 
 /**
@@ -103,18 +105,20 @@ internal class LocalTable(
     private val executor: Executor,
     private val write: (Map<String, String>) -> Unit
 ) {
-    private var pending: (() -> Map<String, String>)? = null
+    private class Snapshot(val values: () -> Map<String, String>, val committed: (() -> Unit)?)
+
+    private var pending: Snapshot? = null
     private var completion = CompletableFuture.completedFuture(Unit)
     private var retry: Job? = null
 
     @Synchronized
-    fun save(snapshot: () -> Map<String, String>): CompletableFuture<Unit> {
+    fun save(committed: (() -> Unit)? = null, snapshot: () -> Map<String, String>): CompletableFuture<Unit> {
         retry?.cancel()
         retry = null
-        return enqueue(snapshot, 0)
+        return enqueue(Snapshot(snapshot, committed), 0)
     }
 
-    private fun enqueue(snapshot: () -> Map<String, String>, attempt: Int): CompletableFuture<Unit> {
+    private fun enqueue(snapshot: Snapshot, attempt: Int): CompletableFuture<Unit> {
         val scheduled = pending != null
         pending = snapshot
         if (scheduled) return completion
@@ -123,8 +127,7 @@ internal class LocalTable(
         executor.execute {
             val latest = synchronized(this) { checkNotNull(pending).also { pending = null } }
             try {
-                write(latest())
-                batch.complete(Unit)
+                write(latest.values())
             } catch (failure: Exception) {
                 // Only both storage paths failing gets here. A newer full snapshot
                 // always wins over a retry, even if it arrived during this write.
@@ -140,6 +143,16 @@ internal class LocalTable(
                     }
                 }
                 batch.completeExceptionally(failure)
+                return@execute
+            }
+            // On the same serial lane, outside the store lock. Retrying a disk
+            // failure must never dispatch work before the retry actually saves.
+            try {
+                latest.committed?.invoke()
+                batch.complete(Unit)
+            } catch (failure: Exception) {
+                Log.w(TAG, "Post-save action failed")
+                batch.completeExceptionally(failure)
             }
         }
         return batch
@@ -153,7 +166,12 @@ internal class LocalTable(
 // Checkpoint files may be cleared as soon as a worker returns. Wait outside the
 // store monitor so a slow commit can't block a UI mutation or StateFlow read.
 internal fun CompletableFuture<Unit>?.awaitOnWorker() {
-    if (this != null && Looper.myLooper() != Looper.getMainLooper()) get()
+    if (this == null || Looper.myLooper() == Looper.getMainLooper()) return
+    try {
+        get()
+    } catch (failure: ExecutionException) {
+        throw (failure.cause ?: failure)
+    }
 }
 
 internal class LocalPersistence(
@@ -212,6 +230,7 @@ private class CollectionStorage(
     private var rows = emptyMap<String, LocalItem>()
     private var generation = prefs.all[GENERATION] as? Long ?: 0L
     private var legacy = collection.readLegacy(prefs)
+    private var fallbackEdits = prefs.getStringSet(FALLBACK_EDITS, null).orEmpty().toSet()
     private var mirrorDirty = false
 
     fun load(): Map<String, String> {
@@ -224,7 +243,7 @@ private class CollectionStorage(
                 // A downgrade preserves our generation but edits the old keys. Missing
                 // prefs or a different generation mean Room committed before the mirror.
                 val digest = fingerprint(legacy)
-                if (marker == null || (marker.generation == generation && legacy.isNotEmpty() &&
+                if (marker == null || fallbackEdits.isNotEmpty() || (marker.generation == generation && legacy.isNotEmpty() &&
                         marker.fingerprint != digest)) {
                     // A malformed rollback file must not replace a readable Room collection.
                     val incoming = try {
@@ -233,11 +252,28 @@ private class CollectionStorage(
                         Log.w(TAG, "Ignoring unreadable legacy data for $name")
                         return rows.mapValues { it.value.payload }
                     }
+                    if (marker != null && marker.generation != generation && fallbackEdits.isNotEmpty()) {
+                        // Room advanced before its mirror was written, then a later
+                        // process had to edit that stale mirror without Room. Apply
+                        // only those edits (including removals), never the whole file.
+                        val repaired = incoming.filterKeys { it in fallbackEdits && it !in rows }.toMutableMap()
+                        for ((key, row) in rows) {
+                            val value = if (key in fallbackEdits) incoming[key] else row.payload
+                            if (value != null) repaired[key] = value
+                        }
+                        val values = collection.pack(repaired)
+                        val next = collection.rows(repaired)
+                        if (rows == next) generation = marker.generation
+                        else commit(db, next, LocalImport(name, marker.generation + 1, fingerprint(values)))
+                        mirror(values)
+                        return repaired
+                    }
                     val imported = collection.rows(incoming)
                     // The old watch store merges individual keys. It never deletes a
                     // missing anime; clearing a watched set writes an empty string.
                     val merged = if (collection == LocalCollection.WATCH) rows + imported else imported
                     commit(db, merged, LocalImport(name, generation, digest))
+                    if (fallbackEdits.isNotEmpty()) mirror(legacy)
                 } else if (marker.generation != generation || (legacy.isEmpty() && rows.isNotEmpty())) {
                     generation = marker.generation
                     mirror(collection.pack(rows.mapValues { it.value.payload }))
@@ -250,7 +286,9 @@ private class CollectionStorage(
                 database = null
             }
         }
-        return runCatching { collection.unpack(legacy) }.getOrElse { rows.mapValues { it.value.payload } }
+        val fallback = runCatching { collection.unpack(legacy) }.getOrElse { rows.mapValues { it.value.payload } }
+        rows = collection.rows(fallback)
+        return fallback
     }
 
     fun save(items: Map<String, String>) {
@@ -268,7 +306,13 @@ private class CollectionStorage(
                 database = null
             }
         }
-        if (!mirror(values) && database == null) throw IOException("Could not save $name")
+        if (database == null) {
+            fallbackEdits = fallbackEdits + (rows.keys + next.keys).filter { rows[it]?.payload != next[it]?.payload }
+            if (!mirror(values)) throw IOException("Could not save $name")
+            rows = next
+        } else {
+            mirror(values)
+        }
     }
 
     private fun commit(db: LocalDatabase, next: Map<String, LocalItem>, marker: LocalImport) {
@@ -287,6 +331,8 @@ private class CollectionStorage(
     private fun mirror(values: Map<String, String>): Boolean {
         val saved = try {
             val editor = prefs.edit().putLong(GENERATION, generation)
+            if (database == null) editor.putStringSet(FALLBACK_EDITS, fallbackEdits)
+            else editor.remove(FALLBACK_EDITS)
             val previous = if (mirrorDirty) collection.readLegacy(prefs) else legacy
             for (key in previous.keys) if (key !in values) editor.remove(key)
             for ((key, value) in values) if (mirrorDirty || value != previous[key]) editor.putString(key, value)
@@ -296,7 +342,10 @@ private class CollectionStorage(
             false
         }
         mirrorDirty = !saved
-        if (saved) legacy = values
+        if (saved) {
+            legacy = values
+            if (database != null) fallbackEdits = emptySet()
+        }
         return saved
     }
 }

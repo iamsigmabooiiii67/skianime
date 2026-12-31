@@ -54,6 +54,8 @@ class SourceProxyApi(
 
     @Volatile private var catalogUpdatedAt = 0L
     @Volatile private var rejectedAt = 0L
+    @Volatile internal var catalogNeedsRefresh = false
+        private set
     val needsAccess: Boolean get() = rejectedAt != 0L && System.nanoTime() - rejectedAt < CATALOG_CACHE_NS
 
     internal suspend fun verifyDeviceKey(value: String): Unit = withContext(Dispatchers.IO) {
@@ -67,6 +69,7 @@ class SourceProxyApi(
     internal suspend fun resetAccess() = catalogMutex.withLock {
         catalog = emptyList()
         catalogUpdatedAt = 0L
+        catalogNeedsRefresh = false
         rejectedAt = 0L
         names.clear()
     }
@@ -85,6 +88,7 @@ class SourceProxyApi(
             }
             withSourceRequests {
                 val response = decode<ProviderResponse>(request("api/v1/providers"))
+                catalogNeedsRefresh = response.catalogNeedsRefresh
                 catalog = response.providers.filter {
                     it.implemented && it.id.isNotBlank() && it.name.isNotBlank() && !it.id.equals("anihq", true)
                 }.distinctBy { it.id }
@@ -221,6 +225,7 @@ class SourceProxyApi(
                     rejectedAt = System.nanoTime()
                     catalog = emptyList()
                     catalogUpdatedAt = 0L
+                    catalogNeedsRefresh = false
                 } else if (response.isSuccessful) rejectedAt = 0L
             }
             val body = response.sourceText()
@@ -262,7 +267,7 @@ class SourceProxyApi(
 private data class AccessResponse(val deviceAccess: Boolean)
 
 @Serializable
-private data class ProviderResponse(val providers: List<ProxyProvider>)
+private data class ProviderResponse(val providers: List<ProxyProvider>, val catalogNeedsRefresh: Boolean = false)
 
 @Serializable
 private data class ResolveAnime(

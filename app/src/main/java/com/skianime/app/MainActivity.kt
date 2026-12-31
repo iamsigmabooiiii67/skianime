@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
             val uiStyle by container.settings.uiStyle.collectAsStateWithLifecycle()
             val ready by container.localReady.collectAsStateWithLifecycle()
             val failed by container.localFailed.collectAsStateWithLifecycle()
+            ReportDrawnWhen { ready || failed }
             SkianimeTheme(themeMode = themeMode, dynamicColor = dynamicColor, uiStyle = uiStyle) {
                 if (ready) {
                     SkianimeRoot(container, initialAnimeId = deepLinkAnime.value, accountCallback = accountCallback.value)

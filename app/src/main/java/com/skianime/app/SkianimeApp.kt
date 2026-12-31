@@ -24,6 +24,7 @@ import com.skianime.app.data.AniSkipApi
 import com.skianime.app.data.AniZoneProvider
 import com.skianime.app.data.AnikotoProvider
 import com.skianime.app.data.AnimeRepository
+import com.skianime.app.data.EpisodeDownloads
 import com.skianime.app.data.EpisodeNotifier
 import com.skianime.app.data.LocalStores
 import com.skianime.app.data.MediaRoutes
@@ -68,6 +69,7 @@ class SkianimeApp : Application(), ImageLoaderFactory {
         super.onCreate()
         diagnostics.install()
         container = AppContainer(this)
+        EpisodeDownloads.recoverOnStart(this)
         container.watchSync.resume()
         createNotificationChannel()
         scheduleEpisodeChecks()

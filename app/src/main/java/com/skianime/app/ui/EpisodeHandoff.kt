@@ -7,6 +7,8 @@ import java.util.concurrent.atomic.AtomicReference
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal const val DEFAULT_EPISODE_HANDOFF_AGE_MS = 30_000L
+// Cover a 20 s preload window plus the longest 30 s autoplay countdown and route check.
+internal const val PREFETCH_HANDOFF_AGE_MS = 60_000L
 internal const val MAX_PREPARED_EPISODE_AGE_MS = 5 * 60_000L
 
 internal data class PreparedEpisode(
@@ -54,13 +56,13 @@ internal class EpisodeHandoff(
         relayUrl: String = "",
         relayToken: String = "",
         resolvedAtMs: Long = clock()
-    ) {
-        if (value.animeId <= 0 || value.episode <= 0 || value.sources.url.isBlank()) return
-        if (value.sources.audio != null && value.sources.audio != value.audio) return
+    ): Boolean {
+        if (value.animeId <= 0 || value.episode <= 0 || value.sources.url.isBlank()) return false
+        if (value.sources.audio != null && value.sources.audio != value.audio) return false
         val now = clock()
         val wallNow = wallClock()
-        val freshness = value.freshness ?: freshness(value.sources, resolvedAtMs, now, wallNow) ?: return
-        if (!freshness.isFresh(now, wallNow)) return
+        val freshness = value.freshness ?: freshness(value.sources, resolvedAtMs, now, wallNow) ?: return false
+        if (!freshness.isFresh(now, wallNow)) return false
         val snapshot = value.copy(
             sources = value.sources.copy(
                 qualities = value.sources.qualities.toList(),
@@ -69,6 +71,7 @@ internal class EpisodeHandoff(
             freshness = freshness
         )
         pending.set(Pending(snapshot, now, quality, relayUrl, relayToken))
+        return true
     }
 
     fun clear() {

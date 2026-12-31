@@ -18,6 +18,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SourceRaceTest {
+    @Test(timeout = 5_000)
+    fun staleCatalogCanRaceOneLocalProviderImmediatelyOnSingleSlotTv() = runBlocking {
+        val localStarted = CompletableDeferred<Unit>()
+        val direct = source("https://example.test/next.m3u8", PlaybackKind.HLS)
+        val result = firstSource(listOf(
+            SourceAttempt("server") { localStarted.await(); direct },
+            SourceAttempt("local") { localStarted.complete(Unit); awaitCancellation() },
+            SourceAttempt("must not run") { error("second local lookup") }
+        ), AudioPreference.SUB, concurrency = 1, allowEmbed = false, overlapServer = true, staggerMs = 0)
+        assertEquals(direct, result)
+    }
+
     @Test
     fun fastPrimaryAvoidsStartingFallback() = runBlocking {
         var fallbackStarted = false

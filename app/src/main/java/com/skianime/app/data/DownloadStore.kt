@@ -47,16 +47,18 @@ internal fun List<EpisodeDownload>.bulkRemoval(completedOnly: Boolean): List<Epi
     else it.state == DownloadState.FAILED || it.state == DownloadState.CANCELLED
 }
 
+internal typealias DownloadCommitAction = (Set<String>) -> Unit
+
 class DownloadStore private constructor(
     initial: Map<String, String>,
-    private val save: (Map<String, String>) -> CompletableFuture<Unit>?,
+    private val save: (Map<String, String>, (() -> Unit)?) -> CompletableFuture<Unit>?,
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val encodeEntry: (EpisodeDownload) -> String = { encodeDownload(it).toString() }
 ) {
     constructor(context: Context) : this(LocalPersistence.table(context, LocalCollection.DOWNLOADS))
 
     internal constructor(table: LocalTable, now: () -> Long = SystemClock::elapsedRealtime) : this(
-        table.initial, { snapshot -> table.save { snapshot } }, now
+        table.initial, { snapshot, committed -> table.save(committed) { snapshot } }, now
     )
 
     internal constructor(
@@ -66,16 +68,25 @@ class DownloadStore private constructor(
     ) : this(
         kotlin.runCatching { LocalCollection.DOWNLOADS.unpack(LocalCollection.DOWNLOADS.readLegacy(prefs)) }
             .getOrDefault(emptyMap()),
-        { snapshot ->
+        { snapshot, committed ->
             prefs.edit().putString("entries", LocalCollection.DOWNLOADS.pack(snapshot).getValue("entries")).apply()
+            committed?.invoke()
             null
         }, now, encodeEntry
     )
 
     private data class EncodedEntry(val entry: EpisodeDownload, val json: String)
 
+    // Work IDs are unique per attempt. Coalesced snapshots carry forward outstanding
+    // starts/stops, without a waiting task per click or per transfer tick.
+    private var pendingWork = emptyMap<String, DownloadCommitAction>()
     private var encodedEntries = emptyMap<String, EncodedEntry>()
     private var savedEntries = load(initial)
+    // Only work inherited from another process can be missing from WorkManager.
+    // An entry added this session may still be waiting for its first disk commit.
+    internal val restoredWorkIds = savedEntries.mapNotNullTo(mutableSetOf()) {
+        if (it.state == DownloadState.QUEUED || it.state == DownloadState.RUNNING) it.workId else null
+    }.toSet()
     private var savedAt = now()
     private val _entries = MutableStateFlow(savedEntries)
     val entries = _entries.asStateFlow()
@@ -85,32 +96,56 @@ class DownloadStore private constructor(
 
     fun get(id: String): EpisodeDownload? = _entries.value.firstOrNull { it.id == id }
 
+    internal fun recoverInterruptedWork(activeIds: Set<String>) {
+        val missing = restoredWorkIds - activeIds
+        if (missing.isEmpty()) return
+        synchronized(this) {
+            persist(_entries.value.map { entry ->
+                if (entry.workId in missing && (entry.state == DownloadState.QUEUED || entry.state == DownloadState.RUNNING))
+                    entry.copy(state = DownloadState.PAUSED, message = "Interrupted. Resume to continue.")
+                else entry
+            })
+        }.awaitOnWorker()
+    }
+
     fun put(entry: EpisodeDownload) {
         synchronized(this) {
             persist(listOf(entry) + _entries.value.filterNot { it.id == entry.id })
         }.awaitOnWorker()
     }
 
-    fun putAll(entries: List<EpisodeDownload>) {
+    fun putAll(entries: List<EpisodeDownload>) = putAll(entries, null)
+
+    internal fun putAll(entries: List<EpisodeDownload>, enqueue: DownloadCommitAction?) {
         synchronized(this) {
             val ids = entries.map { it.id }.toSet()
-            persist(entries + _entries.value.filterNot { it.id in ids })
+            val work = if (enqueue == null) pendingWork else pendingWork + entries.associate { it.workId to enqueue }
+            persist(entries + _entries.value.filterNot { it.id in ids }, work = work)
         }.awaitOnWorker()
     }
 
-    fun update(id: String, change: (EpisodeDownload) -> EpisodeDownload) {
+    fun update(id: String, change: (EpisodeDownload) -> EpisodeDownload) = update(id, null, change)
+
+    internal fun update(id: String, afterSave: DownloadCommitAction?, change: (EpisodeDownload) -> EpisodeDownload) {
         synchronized(this) {
             var progressOnly = true
+            var work = pendingWork
             val entries = _entries.value.map { entry ->
                 if (entry.id != id) return@map entry
                 val updated = change(entry)
                 if (updated != entry) {
+                    if (afterSave != null) work = when {
+                        updated.state == DownloadState.QUEUED -> work + (updated.workId to afterSave)
+                        // A pause before enqueue only needs to withdraw the pending start.
+                        entry.workId in work -> work - entry.workId
+                        else -> work + (entry.workId to afterSave)
+                    }
                     progressOnly = progressOnly && entry.state == DownloadState.RUNNING &&
                         entry.copy(progress = updated.progress, bytes = updated.bytes) == updated
                 }
                 updated
             }
-            persist(entries, progressOnly)
+            persist(entries, progressOnly, work)
         }.awaitOnWorker()
     }
 
@@ -120,29 +155,68 @@ class DownloadStore private constructor(
         }.awaitOnWorker()
     }
 
-    private fun persist(entries: List<EpisodeDownload>, progressOnly: Boolean = false): CompletableFuture<Unit>? {
+    private fun persist(
+        entries: List<EpisodeDownload>,
+        progressOnly: Boolean = false,
+        work: Map<String, DownloadCommitAction> = pendingWork
+    ): CompletableFuture<Unit>? {
         if (entries == _entries.value) return null
         val time = now()
         // File checkpoints own resumption; only the displayed running counters may lag on restart.
         val deferWrite = progressOnly && time >= savedAt && time - savedAt < 5_000L
-        val pending = if (!deferWrite && entries != savedEntries) writeSnapshot(entries, time) else null
+        val pending = if (!deferWrite && entries != savedEntries) writeSnapshot(entries, time, work) else null
         _entries.value = entries
         if (!progressOnly) _inventory.value = entries
         return pending
     }
 
-    private fun writeSnapshot(entries: List<EpisodeDownload>, time: Long): CompletableFuture<Unit>? {
+    private fun writeSnapshot(
+        entries: List<EpisodeDownload>, time: Long, work: Map<String, DownloadCommitAction>
+    ): CompletableFuture<Unit>? {
         val cache = LinkedHashMap<String, EncodedEntry>(entries.size)
         for (entry in entries) {
             val encoded = encodedEntries[entry.id]?.takeIf { it.entry == entry }
                 ?: EncodedEntry(entry, encodeEntry(entry))
             cache[entry.id] = encoded
         }
-        val pending = save(cache.mapValues { it.value.json })
+        val previous = pendingWork
+        pendingWork = work
+        val pending = try {
+            val committed: (() -> Unit)? = if (work.isEmpty()) null else ({ dispatch(work) })
+            save(cache.mapValues { it.value.json }, committed)
+        } catch (failure: Exception) {
+            pendingWork = previous
+            throw failure
+        }
         encodedEntries = cache
         savedEntries = entries
         savedAt = time
         return pending
+    }
+
+    private fun dispatch(work: Map<String, DownloadCommitAction>) {
+        val ready = synchronized(this) {
+            work.filter { (id, action) -> pendingWork[id] === action }.also { actions ->
+                pendingWork = pendingWork - actions.keys
+            }
+        }
+        // A batch may have been partially paused while the disk write was in flight.
+        ready.entries.groupBy({ it.value }, { it.key }).forEach { (action, group) ->
+            val ids = group.toSet()
+            try {
+                action(ids)
+            } catch (_: Exception) {
+                // A scheduling exception must not fail unrelated worker saves in
+                // the same batch. Make a rejected start retryable from Downloads.
+                synchronized(this) {
+                    persist(_entries.value.map { entry ->
+                        if (entry.workId in ids && entry.state == DownloadState.QUEUED)
+                            entry.copy(state = DownloadState.FAILED, message = "Could not schedule download")
+                        else entry
+                    })
+                }
+            }
+        }
     }
 
     private fun load(initial: Map<String, String>): List<EpisodeDownload> {

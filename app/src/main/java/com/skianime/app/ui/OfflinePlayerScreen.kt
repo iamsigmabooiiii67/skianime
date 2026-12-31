@@ -47,6 +47,7 @@ import com.skianime.app.data.preferredSubtitle
 import com.skianime.app.ui.theme.LocalDeviceProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
@@ -83,6 +84,7 @@ internal fun OfflinePlayerScreen(
     var playbackError by remember(downloadId) { mutableStateOf<String?>(null) }
     var episodeSwitchError by remember(downloadId) { mutableStateOf<String?>(null) }
     var switchingEpisode by remember(downloadId) { mutableStateOf(false) }
+    var leaving by remember(downloadId) { mutableStateOf(false) }
     var switchJob by remember(downloadId) { mutableStateOf<Job?>(null) }
     var ended by remember(downloadId) { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -104,7 +106,13 @@ internal fun OfflinePlayerScreen(
         if (localMediaAvailable == true) return@LaunchedEffect
         localMediaAvailable = source?.let { isOfflineEpisodeAvailable(context, it) } ?: false
     }
-    BackHandler(enabled = screenLocked) { screenLocked = false }
+    fun leavePlayer() {
+        if (leaving) return
+        leaving = true
+        switchJob?.cancel()
+        onBack()
+    }
+    BackHandler { if (screenLocked) screenLocked = false else leavePlayer() }
     BackHandler(enabled = switchingEpisode || episodeSwitchError != null) {
         switchJob?.cancel()
         episodeSwitchError = null
@@ -115,7 +123,7 @@ internal fun OfflinePlayerScreen(
         requestedAudio: AudioPreference? = null
     ): Boolean {
         val current = entry ?: return false
-        if (switchingEpisode || screenLocked) return false
+        if (switchingEpisode || screenLocked || leaving) return false
         switchingEpisode = true
         episodeSwitchError = null
         switchJob = playerScope.launch {
@@ -132,11 +140,16 @@ internal fun OfflinePlayerScreen(
                 val latestTarget = offlineAvailability.revalidateSelection(targetCandidate) {
                     container.downloads.get(targetId)
                 } ?: error("That download changed or its local media is missing or incomplete")
+                ensureActive()
+                if (leaving) return@launch
                 container.settings.setAudioPreference(target.audio)
+                leaving = true
                 onPlayDownload(latestTarget)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                ensureActive()
+                leaving = false
                 episodeSwitchError = failure.message ?: "Could not open that downloaded episode"
             } finally {
                 switchingEpisode = false
@@ -172,7 +185,7 @@ internal fun OfflinePlayerScreen(
                         }, modifier = Modifier.padding(top = 16.dp).initialPlayerFocus(), primary = true)
                     }
                 }
-                PlayerAction("Back", onBack, Modifier.padding(top = 16.dp)
+                PlayerAction("Back", ::leavePlayer, Modifier.padding(top = 16.dp)
                     .then(if (source == null || localMediaAvailable == null) Modifier.initialPlayerFocus() else Modifier))
             }
         } else {
@@ -232,7 +245,7 @@ internal fun OfflinePlayerScreen(
             val panelOpen = showOptions || showSubtitles || showSpeed || showEpisodes || showPictureSize || showAudioSync
             val navigation = PlayerNavigation(
                 audio = entry.audio.label,
-                onBack = { if (!screenLocked) onBack() },
+                onBack = { if (!screenLocked) leavePlayer() },
                 onPrevious = previousDownload?.let { download -> { switchToDownload(download.id) } },
                 onNext = nextDownload?.let { download -> { switchToDownload(download.id) } },
                 onEpisodes = { if (!screenLocked) showEpisodes = true },
@@ -377,8 +390,8 @@ internal fun OfflinePlayerScreen(
                     autoplay = autoplayNextEpisode && !stopAtEpisodeEnd,
                     sleepTimer = sleepTimer,
                     countdownSeconds = autoplayCountdown,
-                    blocked = switchingEpisode || episodeSwitchError != null || screenLocked || panelOpen,
-                    onBack = onBack,
+                    blocked = switchingEpisode || episodeSwitchError != null || screenLocked || panelOpen || leaving,
+                    onBack = ::leavePlayer,
                     onReplay = {
                         playbackPositionMs = 0L
                         ended = false

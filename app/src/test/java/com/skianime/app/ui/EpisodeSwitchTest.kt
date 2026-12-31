@@ -13,7 +13,7 @@ import org.junit.Test
 class EpisodeSwitchTest {
     private val source = EpisodeSources("https://media.example/13", "", emptyList(), emptyList(), provider = "one")
 
-    @Test fun tvRetriesAnUnreachableNextEpisodeWithoutReusingTheFailedProvider() = runBlocking {
+    @Test fun tvRefreshesStalePrefetchThenExcludesAnUnreachableFreshSource() = runBlocking {
         val attempts = mutableListOf<Set<String>>()
         val failures = mutableListOf<String?>()
         val result = selectEpisodeRoute(1, 13, SUB, true, PreparedEpisode(1, 13, SUB, source, true),
